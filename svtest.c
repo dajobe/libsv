@@ -371,6 +371,7 @@ svtest_run_test(unsigned int test_index)
       case SV_OPTION_DOUBLE_QUOTE:
       case SV_OPTION_ESCAPE_CHAR:
       case SV_OPTION_COMMENT_CALLBACK:
+      case SV_OPTION_FIELD_SIZE_LIMIT:
         break;
 
       default:
