@@ -1033,8 +1033,21 @@ static int svtest_run_custom_quote_double_quote(void) {
 
 
 static int
-svtest_run_quote_eof(const char* first, const char* second, int escape,
-                     int rows, sv_status_t expected_status)
+svtest_check_quote_eof(const char* name, const char* check, int actual,
+                       int expected)
+{
+  if(actual == expected)
+    return 0;
+
+  fprintf(stderr, "%s: Quoted field EOF '%s' FAIL - %s got %d, expected %d\n",
+          program, name, check, actual, expected);
+  return 1;
+}
+
+
+static int
+svtest_run_quote_eof(const char* name, const char* first, const char* second,
+                     int escape, int rows, sv_status_t expected_status)
 {
   svtest_context c;
   sv *t = NULL;
@@ -1052,28 +1065,43 @@ svtest_run_quote_eof(const char* first, const char* second, int escape,
 
   /* Initialize context */
   memset(&c, '\0', sizeof(c));
-  c.test_index = 100; /* CSV parsing edge cases: unclosed quote */
+  c.test_index = 100;
+  /* The callbacks print this borrowed label in place of a raw input line. */
+  c.line = (char*)name;
   c.expected = &current_test_data;
 
   t = sv_new(&c, svtest_header_callback, svtest_fields_callback, current_test_data.sep);
   if (!t) {
-    fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - sv_new() failed\n", program);
+    fprintf(stderr, "%s: Quoted field EOF '%s' FAIL - sv_new() failed\n",
+            program, name);
     return 1;
   }
 
-  if(escape)
-    sv_set_option(t, SV_OPTION_ESCAPE_CHAR, escape);
-  status = sv_parse_chunk(t, (char*)first, strlen(first));
-  if(!status && second)
-    status = sv_parse_chunk(t, (char*)second, strlen(second));
-  if(status || sv_parse_chunk(t, NULL, 0) != expected_status ||
-     c.header_errors || c.data_errors || c.columns_count != 1 ||
-     c.rows_count != current_test_data.rows_count) {
-    fprintf(stderr, "%s: Quoted field EOF test failed for %s%s\n",
-            program, first, second ? second : "");
-    rc = 1;
+  if(escape) {
+    status = sv_set_option(t, SV_OPTION_ESCAPE_CHAR, escape);
+    if(svtest_check_quote_eof(name, "escape option status", status, SV_STATUS_OK)) {
+      sv_free(t);
+      return 1;
+    }
   }
-  if (c.line) free(c.line);
+  status = sv_parse_chunk(t, (char*)first, strlen(first));
+  rc |= svtest_check_quote_eof(name, "first chunk status", status, SV_STATUS_OK);
+  if(status == SV_STATUS_OK && second) {
+    status = sv_parse_chunk(t, (char*)second, strlen(second));
+    rc |= svtest_check_quote_eof(name, "second chunk status", status,
+                                 SV_STATUS_OK);
+  }
+  if(status == SV_STATUS_OK) {
+    status = sv_parse_chunk(t, NULL, 0);
+    rc |= svtest_check_quote_eof(name, "EOF status", status, expected_status);
+  }
+
+  rc |= svtest_check_quote_eof(name, "header errors", c.header_errors, 0);
+  rc |= svtest_check_quote_eof(name, "data errors", c.data_errors, 0);
+  rc |= svtest_check_quote_eof(name, "column count", c.columns_count,
+                               current_test_data.columns_count);
+  rc |= svtest_check_quote_eof(name, "row count", c.rows_count,
+                               current_test_data.rows_count);
   sv_free(t);
 
   return rc;
@@ -1082,11 +1110,16 @@ svtest_run_quote_eof(const char* first, const char* second, int escape,
 static int
 svtest_run_unclosed_quote_eof(void)
 {
-  int rc = svtest_run_quote_eof("h\n\"abc", NULL, 0, 0, SV_STATUS_FAILED);
-  rc += svtest_run_quote_eof("h\n1\n\"a", "bc", 0, 1, SV_STATUS_FAILED);
-  rc += svtest_run_quote_eof("h\n1\n\"\n", NULL, 0, 1, SV_STATUS_FAILED);
-  rc += svtest_run_quote_eof("h\n\"a\\", NULL, '\\', 0, SV_STATUS_FAILED);
-  rc += svtest_run_quote_eof("h\n\"1", "\"", 0, 1, SV_STATUS_OK);
+  int rc = svtest_run_quote_eof("unclosed quote", "h\n\"abc", NULL,
+                                0, 0, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("unclosed quote across chunks", "h\n1\n\"a", "bc",
+                             0, 1, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("newline inside open quote", "h\n1\n\"\n", NULL,
+                             0, 1, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("trailing escape", "h\n\"a\\", NULL,
+                             '\\', 0, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("closed quote without newline", "h\n\"1", "\"",
+                             0, 1, SV_STATUS_OK);
   return rc;
 }
 
