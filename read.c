@@ -798,9 +798,8 @@ sv_internal_parse_process_char(sv *t, char c)
 
     case SV_STATE_IN_QUOTED_CELL:
       if(!c)
-        /* end of input */
-        ;
-      else if(t->escape_char && c == t->escape_char) {
+        return SV_STATUS_FAILED;
+      if(t->escape_char && c == t->escape_char) {
         t->state = SV_STATE_ESC_IN_QUOTED_CELL;
       } else if(t->quote_char && c == t->quote_char) {
         if(t->flags & SV_FLAGS_DOUBLE_QUOTE)
@@ -816,8 +815,7 @@ sv_internal_parse_process_char(sv *t, char c)
 
     case SV_STATE_ESC_IN_QUOTED_CELL:
       if(!c)
-        /* end of input - add newline */
-        c = '\n';
+        return SV_STATUS_FAILED;
       status = sv_parse_cell_add_char(t, c);
       if(status)
         return status;

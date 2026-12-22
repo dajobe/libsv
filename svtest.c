@@ -118,7 +118,7 @@ static const char* const expected_28[12] = {"a", "b", "c",  "1",  "2", "3", "4",
 static const char* const expected_29[12] = {"a", "b", "c",  "1",  "2", "3", "4", "5", "6", "7", "8", "9" };
 static const char* const expected_30[8] = {"a", "b", "c", "d", "col 1.1", "col 1.2\\", "col 1.3\\", "col\n1.4" };
 static const char* const expected_31[6] = {"a", "b", "c", "cat", "sat", "mat" };
-static const char* expected_custom_A1[] = {"h"};
+static const char* expected_custom_A1[] = {"h", "1", NULL};
 static const char* expected_custom_B2[] = {"h", "x'y", "z"};
 static const char* expected_custom_B7[] = {"hdr1", "hdr2", "\"a", "b\"", "c"};
 static const char* expected_custom_delimiters_only[] = {"", "", "", ""};
@@ -154,7 +154,7 @@ static const svtest_data_set svtest_data[N_TESTS + 1] = {
   { ',',  0, "a,b,c\n\"\"\"\",\"\"\"\",\"\"\"\"\n", (const char** const)expected_11, 3, 1 },
   { ',',  0, "a,b,c\n\"\"\"\"\"\",\"\"\"\"\"\",\"\"\"\"\"\"\n", (const char** const)expected_12, 3, 1 },
   { ',',  0, "a,b,c\n\"\"\"\"\"\"\"\",\"\"\"\"\"\"\"\",\"\"\"\"\"\"\"\"\n", (const char** const)expected_13, 3, 1 },
-  { ',',  0, "a,b,c\nquoting,\"can \"\"be\"\"\",fun\n\"\n", (const char** const)expected_14, 3, 1 },
+  { ',',  0, "a,b,c\nquoting,\"can \"\"be\"\"\",fun\n", (const char** const)expected_14, 3, 1 },
   /* https://news.ycombinator.com/item?id=7795451 */
   { ',', 0, "a,b,c,d,e\n\"x\",\"\"\"x\"\"\",,\"x\nx\",\"x\"\n\"y\",,,,123\n", (const char** const)expected_15, 5, 2 },
   /* inspired by https://github.com/knrz/CSV.js/blob/master/test.js */
@@ -1032,19 +1032,22 @@ static int svtest_run_custom_quote_double_quote(void) {
 }
 
 
-static int svtest_run_unclosed_quote_eof(void) {
+static int
+svtest_run_quote_eof(const char* first, const char* second, int escape,
+                     int rows, sv_status_t expected_status)
+{
   svtest_context c;
   sv *t = NULL;
   int rc = 0;
-  const char* test_data_str = "h\n\"abc"; /* Header "h", Data "abc" (unclosed quote) */
+  sv_status_t status;
 
   svtest_data_set current_test_data = {
     .sep = ',',
     .option = 0,
-    .data = test_data_str,
+    .data = first,
     .expected = expected_custom_A1,
     .columns_count = 1, /* Expected header columns */
-    .rows_count = 0     /* Expected data rows: 0, as unclosed quote invalidates the row */
+    .rows_count = rows
   };
 
   /* Initialize context */
@@ -1052,50 +1055,38 @@ static int svtest_run_unclosed_quote_eof(void) {
   c.test_index = 100; /* CSV parsing edge cases: unclosed quote */
   c.expected = &current_test_data;
 
-  fprintf(stderr, "Running Test: Unclosed Quote EOF...\n");
-
   t = sv_new(&c, svtest_header_callback, svtest_fields_callback, current_test_data.sep);
   if (!t) {
     fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - sv_new() failed\n", program);
     return 1;
   }
 
-  /* Parse data */
-  sv_parse_chunk(t, (char*)current_test_data.data, strlen(current_test_data.data));
-  sv_parse_chunk(t, NULL, 0); /* Finalize parsing */
-
-  /* Check results (callbacks modify c.header_errors, c.data_errors, c.columns_count, c.rows_count) */
-  if (c.header_errors != 0) {
-    fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - header errors (%d)\n", program, c.header_errors);
+  if(escape)
+    sv_set_option(t, SV_OPTION_ESCAPE_CHAR, escape);
+  status = sv_parse_chunk(t, (char*)first, strlen(first));
+  if(!status && second)
+    status = sv_parse_chunk(t, (char*)second, strlen(second));
+  if(status || sv_parse_chunk(t, NULL, 0) != expected_status ||
+     c.header_errors || c.data_errors || c.columns_count != 1 ||
+     c.rows_count != current_test_data.rows_count) {
+    fprintf(stderr, "%s: Quoted field EOF test failed for %s%s\n",
+            program, first, second ? second : "");
     rc = 1;
   }
-  if (c.data_errors != 0) {
-    fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - data errors (%d)\n", program, c.data_errors);
-    rc = 1;
-  }
-  if (c.columns_count != current_test_data.columns_count) {
-    fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - got %d header columns, expected %d\n", program, c.columns_count, current_test_data.columns_count);
-    rc = 1;
-  }
-  /* For data rows, svtest_fields_callback increments c.rows_count.
-   * The check for actual number of rows against expected is
-   * implicitly handled by svtest_fields_callback not being called
-   * enough times / too many times.  Here we ensure the final count
-   * matches.
-  */
-  if (c.rows_count != current_test_data.rows_count) {
-     fprintf(stderr, "%s: Test Unclosed Quote EOF FAIL - saw %d data records, expected %d\n", program, c.rows_count, current_test_data.rows_count);
-     rc = 1;
-  }
-
-
-  if (rc == 0) {
-    fprintf(stderr, "%s: Test Unclosed Quote EOF OK\n", program);
-  }
-
   if (c.line) free(c.line);
   sv_free(t);
 
+  return rc;
+}
+
+static int
+svtest_run_unclosed_quote_eof(void)
+{
+  int rc = svtest_run_quote_eof("h\n\"abc", NULL, 0, 0, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("h\n1\n\"a", "bc", 0, 1, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("h\n1\n\"\n", NULL, 0, 1, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("h\n\"a\\", NULL, '\\', 0, SV_STATUS_FAILED);
+  rc += svtest_run_quote_eof("h\n\"1", "\"", 0, 1, SV_STATUS_OK);
   return rc;
 }
 
