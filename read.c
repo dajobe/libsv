@@ -146,6 +146,7 @@ sv_init_fields(sv *t, unsigned int nfields)
   char** cp;
   size_t* sp;
   size_t num_elements;
+  unsigned int i;
 
   if(t->fields_count >= nfields)
     return SV_STATUS_OK;
@@ -175,6 +176,8 @@ sv_init_fields(sv *t, unsigned int nfields)
     memcpy(cp, t->fields, sizeof(char*) * t->fields_count);
     free(t->fields);
   }
+  for(i = t->fields_count; i <= nfields; i++)
+    cp[i] = NULL;
   t->fields = cp;
 
   /* Check for upcoming multiplication overflow for sp allocation */
@@ -188,6 +191,8 @@ sv_init_fields(sv *t, unsigned int nfields)
     memcpy(sp, t->fields_widths, sizeof(size_t) * t->fields_count);
     free(t->fields_widths);
   }
+  for(i = t->fields_count; i <= nfields; i++)
+    sp[i] = 0;
   t->fields_widths = sp;
 
   t->fields_count = nfields;
