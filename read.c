@@ -719,9 +719,11 @@ sv_internal_parse_process_char(sv *t, char c)
         if(status)
           return status;
 
-        sv_parse_generate_row(t);
+        status = sv_parse_generate_row(t);
         sv_parse_prepare_for_new_row(t);
         t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
+        if(status)
+          return status;
       } else if(t->quote_char && c == t->quote_char) {
         t->state = SV_STATE_IN_QUOTED_CELL;
       } else if(t->escape_char && c == t->escape_char) {
@@ -779,9 +781,11 @@ sv_internal_parse_process_char(sv *t, char c)
         if(status)
           return status;
 
-        sv_parse_generate_row(t);
+        status = sv_parse_generate_row(t);
         sv_parse_prepare_for_new_row(t);
         t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
+        if(status)
+          return status;
       } else if(t->escape_char && c == t->escape_char) {
         t->state = SV_STATE_ESC_IN_CELL;
       } else if(c == t->field_sep) {
@@ -846,9 +850,11 @@ sv_internal_parse_process_char(sv *t, char c)
         if(status)
           return status;
 
-        sv_parse_generate_row(t);
+        status = sv_parse_generate_row(t);
         sv_parse_prepare_for_new_row(t);
         t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
+        if(status)
+          return status;
       } else {
         /* FIXME: could check that <quote> is followed by <sep> */
         status = sv_parse_cell_add_char(t, c);
@@ -887,8 +893,11 @@ sv_internal_parse_process_char(sv *t, char c)
       break;
   }
 
-  if(c && t->state != SV_STATE_EOL)
-    sv_line_buffer_add_char(t, c);
+  if(c && t->state != SV_STATE_EOL) {
+    status = sv_line_buffer_add_char(t, c);
+    if(status)
+      return status;
+  }
 
   return SV_STATUS_OK;
 }

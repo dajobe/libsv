@@ -318,6 +318,7 @@ static int svtest_run_skip_rows_gt_total(void);
 static int svtest_run_null_handling_default(void);
 static int svtest_run_null_handling_enhanced(void);
 static int svtest_run_field_size_limit(void);
+static int svtest_run_callback_errors(void);
 
 
 static int
@@ -1364,6 +1365,236 @@ static int svtest_run_field_size_limit(void) {
 }
 
 
+typedef struct {
+  sv_status_t header_status;
+  sv_status_t data_status;
+  sv_status_t line_status;
+  sv_status_t comment_status;
+  int header_calls;
+  int data_calls;
+  int line_calls;
+  int comment_calls;
+} svtest_error_cb_context;
+
+
+static sv_status_t
+svtest_error_header_cb(sv *t, void *user_data,
+                       char** fields, size_t *widths, size_t count)
+{
+  svtest_error_cb_context *ctx = (svtest_error_cb_context*)user_data;
+  (void)t; (void)fields; (void)widths; (void)count;
+  ctx->header_calls++;
+  return ctx->header_status;
+}
+
+
+static sv_status_t
+svtest_error_data_cb(sv *t, void *user_data,
+                     char** fields, size_t *widths, size_t count)
+{
+  svtest_error_cb_context *ctx = (svtest_error_cb_context*)user_data;
+  (void)t; (void)fields; (void)widths; (void)count;
+  ctx->data_calls++;
+  return ctx->data_status;
+}
+
+
+static sv_status_t
+svtest_error_line_cb(sv *t, void *user_data,
+                     const char* line, size_t length)
+{
+  svtest_error_cb_context *ctx = (svtest_error_cb_context*)user_data;
+  (void)t; (void)line; (void)length;
+  ctx->line_calls++;
+  return ctx->line_status;
+}
+
+
+static sv_status_t
+svtest_error_comment_cb(sv *t, void *user_data,
+                        const char* comment, size_t length)
+{
+  svtest_error_cb_context *ctx = (svtest_error_cb_context*)user_data;
+  (void)t; (void)comment; (void)length;
+  ctx->comment_calls++;
+  return ctx->comment_status;
+}
+
+
+static int
+svtest_check_header_error_case(const char *name, char sep,
+                               const char *data, size_t data_len,
+                               int expect_on_eof)
+{
+  svtest_error_cb_context ctx;
+  sv *t;
+  sv_status_t status;
+  int rc = 0;
+
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.header_status = SV_STATUS_FAILED;
+  ctx.data_status = SV_STATUS_OK;
+
+  t = sv_new(&ctx, svtest_error_header_cb, svtest_error_data_cb, sep);
+  if(!t) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - sv_new() failed\n",
+            program, name);
+    return 1;
+  }
+
+  status = sv_parse_chunk(t, (char*)data, data_len);
+  if(expect_on_eof) {
+    if(status != SV_STATUS_OK) {
+      fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - chunk returned %d, expected SV_STATUS_OK\n",
+              program, name, (int)status);
+      rc = 1;
+    }
+    status = sv_parse_chunk(t, NULL, 0);
+  }
+
+  if(status != SV_STATUS_FAILED) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - returned %d, expected SV_STATUS_FAILED\n",
+            program, name, (int)status);
+    rc = 1;
+  }
+  if(ctx.header_calls != 1) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - header_calls=%d, expected 1\n",
+            program, name, ctx.header_calls);
+    rc = 1;
+  }
+  if(ctx.data_calls != 0) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - data_calls=%d, expected 0\n",
+            program, name, ctx.data_calls);
+    rc = 1;
+  }
+  if(sv_get_line(t) != 1) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - line=%d, expected 1\n",
+            program, name, sv_get_line(t));
+    rc = 1;
+  }
+  if(sv_get_header(t, 0, NULL) != NULL) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - expected NULL header after failure\n",
+            program, name);
+    rc = 1;
+  }
+
+  /* Verify continuing to feed input/EOF after error does not leak or crash */
+  status = sv_parse_chunk(t, (char*)"x\n", 2);
+  if(status != SV_STATUS_FAILED) {
+    fprintf(stderr, "%s: Test Callback Errors '%s' FAIL - follow-up chunk returned %d, expected SV_STATUS_FAILED\n",
+            program, name, (int)status);
+    rc = 1;
+  }
+  (void)sv_parse_chunk(t, NULL, 0);
+
+  sv_free(t);
+  return rc;
+}
+
+
+static int
+svtest_run_callback_errors(void)
+{
+  int rc = 0;
+  svtest_error_cb_context ctx;
+  sv *t;
+  sv_status_t status;
+  const char in_cell_csv[] = "\xfb\n\xfb\r";
+  const char start_cell_csv[] = ",\r\xff\r";
+  const char in_cell_tsv[] = "\xfd\n\xfd\n";
+  const char quoted_csv[] = "\"a\"\n\"b\"\n";
+  const char eof_csv[] = "a,b";
+  const char line_fail_csv[] = "a,b\n1,2\n";
+  const char data_fail_csv[] = "a,b\n1,2\n3,4\n";
+  const char comment_fail_csv[] = "#comment\na,b\n1,2\n";
+
+  fprintf(stderr, "Running Test: Callback Errors...\n");
+
+  /* Header callback failure across all sv_parse_generate_row() call sites */
+  rc |= svtest_check_header_error_case("header fail SV_STATE_IN_CELL csv", ',',
+                                       in_cell_csv, sizeof(in_cell_csv) - 1, 0);
+  rc |= svtest_check_header_error_case("header fail SV_STATE_START_CELL csv", ',',
+                                       start_cell_csv, sizeof(start_cell_csv) - 1, 0);
+  rc |= svtest_check_header_error_case("header fail SV_STATE_IN_CELL tsv", '\t',
+                                       in_cell_tsv, sizeof(in_cell_tsv) - 1, 0);
+  rc |= svtest_check_header_error_case("header fail SV_STATE_QUOTE_IN_QUOTED_CELL", ',',
+                                       quoted_csv, sizeof(quoted_csv) - 1, 0);
+  rc |= svtest_check_header_error_case("header fail on EOF flush", ',',
+                                       eof_csv, sizeof(eof_csv) - 1, 1);
+
+  /* Line callback failure on line 1 (with SV_FLAGS_SAVE_HEADER) */
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.line_status = SV_STATUS_FAILED;
+  t = sv_new(&ctx, svtest_error_header_cb, svtest_error_data_cb, ',');
+  if(!t) {
+    fprintf(stderr, "%s: Test Callback Errors 'line fail' FAIL - sv_new() failed\n", program);
+    return 1;
+  }
+  sv_set_option(t, SV_OPTION_LINE_CALLBACK, svtest_error_line_cb);
+  status = sv_parse_chunk(t, (char*)line_fail_csv, sizeof(line_fail_csv) - 1);
+  if(status != SV_STATUS_FAILED || ctx.line_calls != 1 ||
+     ctx.header_calls != 0 || ctx.data_calls != 0 ||
+     sv_get_line(t) != 1 || sv_get_header(t, 0, NULL) != NULL) {
+    fprintf(stderr, "%s: Test Callback Errors 'line fail' FAIL - status=%d line_calls=%d header_calls=%d data_calls=%d line=%d\n",
+            program, (int)status, ctx.line_calls, ctx.header_calls,
+            ctx.data_calls, sv_get_line(t));
+    rc = 1;
+  }
+  /* Follow-up chunk after line callback failure must also not leak */
+  status = sv_parse_chunk(t, (char*)"c,d\n", 4);
+  if(status != SV_STATUS_FAILED) {
+    fprintf(stderr, "%s: Test Callback Errors 'line fail follow-up' FAIL - status=%d\n",
+            program, (int)status);
+    rc = 1;
+  }
+  sv_free(t);
+
+  /* Data callback failure on line 2 */
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.header_status = SV_STATUS_OK;
+  ctx.data_status = SV_STATUS_LINE_FIELDS;
+  t = sv_new(&ctx, svtest_error_header_cb, svtest_error_data_cb, ',');
+  if(!t) {
+    fprintf(stderr, "%s: Test Callback Errors 'data fail' FAIL - sv_new() failed\n", program);
+    return 1;
+  }
+  status = sv_parse_chunk(t, (char*)data_fail_csv, sizeof(data_fail_csv) - 1);
+  if(status != SV_STATUS_LINE_FIELDS || ctx.header_calls != 1 ||
+     ctx.data_calls != 1 || sv_get_line(t) != 2 ||
+     !sv_get_header(t, 0, NULL) || strcmp(sv_get_header(t, 0, NULL), "a")) {
+    fprintf(stderr, "%s: Test Callback Errors 'data fail' FAIL - status=%d header_calls=%d data_calls=%d line=%d\n",
+            program, (int)status, ctx.header_calls, ctx.data_calls, sv_get_line(t));
+    rc = 1;
+  }
+  sv_free(t);
+
+  /* Comment callback failure */
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.comment_status = SV_STATUS_FAILED;
+  t = sv_new(&ctx, svtest_error_header_cb, svtest_error_data_cb, ',');
+  if(!t) {
+    fprintf(stderr, "%s: Test Callback Errors 'comment fail' FAIL - sv_new() failed\n", program);
+    return 1;
+  }
+  sv_set_option(t, SV_OPTION_COMMENT_PREFIX, "#");
+  sv_set_option(t, SV_OPTION_COMMENT_CALLBACK, svtest_error_comment_cb);
+  status = sv_parse_chunk(t, (char*)comment_fail_csv, sizeof(comment_fail_csv) - 1);
+  if(status != SV_STATUS_FAILED || ctx.comment_calls != 1 ||
+     ctx.header_calls != 0 || ctx.data_calls != 0) {
+    fprintf(stderr, "%s: Test Callback Errors 'comment fail' FAIL - status=%d comment_calls=%d header_calls=%d data_calls=%d\n",
+            program, (int)status, ctx.comment_calls, ctx.header_calls, ctx.data_calls);
+    rc = 1;
+  }
+  sv_free(t);
+
+  if(rc == 0) {
+    fprintf(stderr, "%s: Test Callback Errors OK\n", program);
+  }
+
+  return rc;
+}
+
+
 #define MAX_TEST_INDEX (N_TESTS-1)
 
 int
@@ -1455,6 +1686,9 @@ main(int argc, char *argv[])
       rc++;
     }
     if (svtest_run_field_size_limit() != 0) {
+      rc++;
+    }
+    if (svtest_run_callback_errors() != 0) {
       rc++;
     }
   }
