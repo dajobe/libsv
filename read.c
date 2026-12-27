@@ -516,8 +516,9 @@ sv_parse_generate_row(sv *t)
     return status;
   }
 
-  if(t->comment_prefix && !strncmp(t->buffer, t->comment_prefix,
-                                   t->comment_prefix_len)) {
+  if(t->comment_prefix && t->buffer &&
+     t->len >= t->comment_prefix_len &&
+     !strncmp(t->buffer, t->comment_prefix, t->comment_prefix_len)) {
     char* comment = t->buffer + t->comment_prefix_len;
     size_t comment_len = t->len - t->comment_prefix_len;
 #if defined(SV_DEBUG) && SV_DEBUG > 2
