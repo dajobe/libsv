@@ -67,7 +67,8 @@ sv_free_headers(sv *t)
     unsigned int i;
 
     for(i = 0; i < t->headers_count; i++)
-      free(t->headers[i]);
+      if(t->headers[i])
+        free(t->headers[i]);
     free(t->headers);
     t->headers = NULL;
   }
@@ -76,6 +77,8 @@ sv_free_headers(sv *t)
     free(t->headers_widths);
     t->headers_widths = NULL;
   }
+
+  t->headers_count = 0;
 }
 
 static void
@@ -504,7 +507,7 @@ static sv_status_t
 sv_parse_generate_row(sv *t)
 {
   sv_status_t status = SV_STATUS_OK;
-  int i = 0;
+  unsigned int i = 0;
 
   if(t->skip_rows_remaining > 0) {
     t->skip_rows_remaining--;
@@ -536,17 +539,19 @@ sv_parse_generate_row(sv *t)
 #endif
 
   if(t->line == 1 && (t->flags & SV_FLAGS_SAVE_HEADER)) {
-    int nheaders = t->fields_count;
+    unsigned int nheaders = t->fields_count;
     char** cp;
     size_t* sp;
 
+    sv_free_headers(t);
+
     /* first line and header: turn fields into headers */
-    cp = (char**)malloc(sizeof(char*) * (nheaders + 1));
+    cp = (char**)malloc(sizeof(char*) * ((size_t)nheaders + 1));
     if(!cp)
       return SV_STATUS_NO_MEMORY;
     t->headers = cp;
 
-    sp = (size_t*)malloc(sizeof(size_t) * (nheaders + 1));
+    sp = (size_t*)malloc(sizeof(size_t) * ((size_t)nheaders + 1));
     if(!sp) {
       free(t->headers); /* or free(cp) */
       t->headers = NULL;
@@ -566,14 +571,19 @@ sv_parse_generate_row(sv *t)
         t->headers[i][0] = '\0';
       t->headers_widths[i] = header_width;
     }
+    t->headers[nheaders] = NULL;
+    t->headers_widths[nheaders] = 0;
     t->headers_count = nheaders;
   }
 
   if(t->line_callback) {
     status = t->line_callback(t, t->callback_user_data,
                               t->buffer, t->len);
-    if(status != SV_STATUS_OK)
+    if(status != SV_STATUS_OK) {
+      if(t->line == 1 && (t->flags & SV_FLAGS_SAVE_HEADER))
+        sv_free_headers(t);
       return status;
+    }
   }
 
   if(t->line == 1 && (t->flags & SV_FLAGS_SAVE_HEADER)) {
@@ -581,8 +591,10 @@ sv_parse_generate_row(sv *t)
       /* got header fields - return them to user */
       status = t->header_callback(t, t->callback_user_data, t->headers,
                                   t->headers_widths, t->headers_count);
-      if(status != SV_STATUS_OK)
+      if(status != SV_STATUS_OK) {
+        sv_free_headers(t);
         return status;
+      }
     }
   } else {
     /* data */
@@ -602,25 +614,8 @@ sv_parse_generate_row(sv *t)
 
 header_alloc_failed:
   /* Free already allocated headers and header arrays */
-
-  if(t->headers) {
-    int current_header_idx;
-
-    /* Free successfully allocated individual header strings */
-    for(current_header_idx = 0; current_header_idx < i; current_header_idx++) {
-      if(t->headers[current_header_idx])
-          free(t->headers[current_header_idx]);
-    }
-    free(t->headers);
-    t->headers = NULL;
-  }
-
-  if (t->headers_widths) {
-    free(t->headers_widths);
-    t->headers_widths = NULL;
-  }
-
-  t->headers_count = 0; /* Ensure count is 0 after failure */
+  t->headers_count = i;
+  sv_free_headers(t);
   return SV_STATUS_NO_MEMORY;
 }
 
