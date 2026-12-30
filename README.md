@@ -1,143 +1,221 @@
-libsv - a simple Separated Values (CSV, TSV) library in ANSI C
-===============================================================
+# libsv
 
-License: LGPL 2.1+ or GPL 2+ or Apache 2+
+A small ANSI C library for reading and writing comma-separated (CSV) and
+tab-separated (TSV) values.
 
-Home: <https://github.com/dajobe/libsv/tree/master>
-Source: git clone git://github.com/dajobe/libsv.git
+- Source: <https://github.com/dajobe/libsv>
+- License: LGPL 2.1+ or GPL 2+ or Apache 2+
 
-Features
---------
+## Features
 
-* CSV and TSV parsing with configurable delimiters
-* Configurable null value handling for missing data
-* Support for quoted fields and custom quote characters
-* Comment line handling
-* Row skipping and header management
-* Whitespace trimming options
-* Memory-safe parsing with overflow protection
+- Parses input in chunks of any size and returns rows through callbacks, so
+  files do not need to fit in memory
+- Quoted fields, with a configurable quote character and escaping
+- Header row handling, comment lines and skipping of initial rows
+- Optional stripping of whitespace around fields
+- Configurable null values
+- A field size limit, 128KB by default
+- Writes rows with quoting where needed
 
-## Null Value Handling
+## Usage
 
-The library automatically detects common null representations:
-* Empty fields (`,,`)
-* Empty quoted fields (`,""`)
-* Standard null markers (`\N`, `NA`, `NULL`)
-
-Custom null values can be configured:
 ```c
-const char* nulls[] = {"", "NA", "NULL", "\\N", "missing", "unknown"};
-sv_set_option(t, SV_OPTION_NULL_VALUES, nulls, 6);
+#include <stdio.h>
+#include <sv.h>
+
+static sv_status_t
+print_row(sv *t, void *user_data, char **fields, size_t *widths, size_t count)
+{
+  size_t i;
+  for(i = 0; i < count; i++)
+    printf("%s: %s\n", sv_get_header(t, (unsigned int)i, NULL), fields[i]);
+  return SV_STATUS_OK;
+}
+
+int
+main(void)
+{
+  char data[] = "name,city\nAda,\"London, UK\"\n";
+  char *row[] = { "Grace", "New York, NY" };
+  sv *t = sv_new(NULL, NULL, print_row, ',');
+  if(!t)
+    return 1;
+
+  /* Call for each chunk of input, then with NULL at the end */
+  if(sv_parse_chunk(t, data, sizeof(data) - 1) ||
+     sv_parse_chunk(t, NULL, 0))
+    fprintf(stderr, "Parsing failed\n");
+
+  /* Writes: Grace,"New York, NY" */
+  sv_write_fields(t, stdout, row, NULL, 2);
+
+  sv_free(t);
+  return 0;
+}
 ```
 
-### Null Handling Modes
+The API and options are documented in `sv.h`. `example.c` is a longer example
+that reads a file.
 
-**Default Mode** (backward compatible): Null values are returned as empty strings `""` to preserve existing behavior.
+If a callback returns anything other than `SV_STATUS_OK`, parsing stops and
+`sv_parse_chunk()` returns that status.
 
-**Enhanced Mode**: Enable with `SV_OPTION_NULL_HANDLING` to return `NULL` pointers for missing data, allowing clear distinction between empty strings and missing values:
+### Null values
+
+Empty fields and the values `NA`, `NULL` and `\N` are treated as null, whether
+or not they are quoted. By default a null value is returned as an empty string.
+
+Set `SV_OPTION_NULL_HANDLING` to get a `NULL` pointer instead in data rows.
+Header names are always strings. Use `SV_OPTION_NULL_VALUES` to add more null
+values:
 
 ```c
-/* Enable enhanced null handling */
+const char* nulls[] = { "missing", "unknown" };
 sv_set_option(t, SV_OPTION_NULL_HANDLING, 1L);
-
-/* Now null values return NULL pointers instead of empty strings */
-/* This allows callbacks to distinguish between "" and missing data */
+sv_set_option(t, SV_OPTION_NULL_VALUES, nulls, 2);
 ```
 
-Standalone build
-----------------
+When writing, a `NULL` field pointer ends the row. Pass an empty string to write
+an empty field.
+
+### Quoting and escaping
+
+A quote inside a quoted field is written as two quotes. Setting
+`SV_OPTION_QUOTE_CHAR` to anything other than `"` turns this doubling off, so
+set `SV_OPTION_DOUBLE_QUOTE` or `SV_OPTION_ESCAPE_CHAR` after it. With neither
+set, writing a field that contains the quote character returns
+`SV_STATUS_FAILED`.
+
+## Standards
+
+There is no formal standard for CSV. libsv follows the format described in [RFC
+4180][rfc4180], which is informational, and by default differs from it as shown
+below. The [W3C tabular data model][w3c-model] uses the same quoting rules.
+
+| Topic                     | RFC 4180                     | libsv                                            |
+|:--------------------------|:-----------------------------|:-------------------------------------------------|
+| Quoting                   | `"` around field, `""` in it | Same                                             |
+| Line endings when reading | CRLF                         | CRLF, LF or CR                                   |
+| Line endings when writing | CRLF                         | LF                                               |
+| Line break at end of file | Optional                     | Optional, except [in strict mode][issue7]        |
+| Spaces around fields      | Part of the field            | Same, unless `SV_OPTION_STRIP_WHITESPACE` is set |
+| Fields per row            | Should be the same           | Not checked                                      |
+| Quote in unquoted field   | Not allowed                  | Accepted as text                                 |
+| Text after closing quote  | Not allowed                  | Accepted and added to the field                  |
+| `NA`, `NULL` and `\N`     | Ordinary text                | [Treated as null][issue8]                        |
+| Blank lines               | Not described                | Skipped                                          |
+
+TSV has a short definition in its [IANA media type registration][iana-tsv],
+which does not allow tabs in fields and has no quoting. libsv reads and writes
+TSV with the same quoting as CSV, so other TSV readers may see the quotes as
+data.
+
+Output from libsv has been compared with the Python `csv` module, pandas and
+polars, and files written by Python have been read with libsv. See
+[TESTING.md](TESTING.md) for what was checked and how to run it.
+
+### Known limitations
+
+- `SV_OPTION_BAD_DATA_ERROR` rejects valid input that ends with a line break
+  ([issue 7][issue7]) and does not report the malformed input listed above.
+- `NA`, `NULL` and `\N` cannot be read as text ([issue 8][issue8]).
+- An empty value in a table with one column is written as a blank line, which is
+  skipped when read back.
+- If quoting is disabled by setting the quote character to NUL, fields
+  containing separators or line breaks are written with NUL bytes around them.
+- `SV_OPTION_QUOTED_FIELDS` has no effect.
+- Only `,` and tab are accepted as separators.
+- There is no character encoding support. Input is handled as bytes, so UTF-8
+  works but UTF-16 does not. A UTF-8 byte order mark is kept as part of the
+  first field.
+- NUL bytes in the input are ignored.
+
+## Building
+
+Standalone:
 
 ```shell
-    make -f GNUMakefile
+make -f GNUMakefile
+make -f GNUMakefile check
 ```
 
-Embedded build in an automake package
--------------------------------------
+### Embedding in an automake package
 
-``` shell
-    git submodule add --name libsv https://github.com/dajobe/libsv.git libsv
-    git submodule init libsv
-    git submodule update libsv
+```shell
+git submodule add --name libsv https://github.com/dajobe/libsv.git libsv
+git submodule update --init libsv
 ```
 
-Then add these lines to your library `Makefile.am`
+Add these lines to your library `Makefile.am`. The last line must start with a
+tab:
 
-``` Makefile
-    AM_CFLAGS += -DSV_CONFIG -I$(top_srcdir)/libsv
-    libexample_la_LIBADD += $(top_builddir)/libsv/libsv.la
-    libexample_la_DEPENDENCIES += $(top_builddir)/libsv/libsv.la
+```makefile
+AM_CFLAGS += -DSV_CONFIG -I$(top_srcdir)/libsv
+libexample_la_LIBADD += $(top_builddir)/libsv/libsv.la
+libexample_la_DEPENDENCIES += $(top_builddir)/libsv/libsv.la
 
-    $(top_builddir)/libsv/libsv.la:
-    <tab>cd $(top_builddir)/libsv && $(MAKE) libsv.la
+$(top_builddir)/libsv/libsv.la:
+<tab>cd $(top_builddir)/libsv && $(MAKE) libsv.la
 ```
 
-and add a configuration file `sv_config.h` in the include path which
-defines HAVE_STDLIB_H etc. as needed by sv.h and sv.c
+Then add a file `sv_config.h` in the include path which defines `HAVE_STDLIB_H`
+and similar as needed. It can also rename the public symbols to avoid clashes:
 
-Optionally you might want in this file to redefine the exposed API
-symbols with lines like:
-
-``` c
-    #define sv_new example_sv_new
-    #define sv_free example_sv_free
-    #define sv_reset example_sv_reset
-    #define sv_set_option example_sv_set_option
-    #define sv_get_line example_sv_get_line
-    #define sv_get_header example_sv_get_header
-    #define sv_parse_chunk example_sv_parse_chunk
-    #define sv_write_fields example_sv_write_fields
+```c
+#define sv_new example_sv_new
+#define sv_free example_sv_free
+#define sv_reset example_sv_reset
+#define sv_set_option example_sv_set_option
+#define sv_get_line example_sv_get_line
+#define sv_get_header example_sv_get_header
+#define sv_parse_chunk example_sv_parse_chunk
+#define sv_write_fields example_sv_write_fields
 ```
 
-You can see this demonstrated inside [Rasqal](https://github.com/dajobe/rasqal)
+[Rasqal](https://github.com/dajobe/rasqal) uses libsv this way.
 
-Example
--------
+## Design
 
-See `example.c` for API use.
+The parser in `read.c` is a state machine that takes one character at a time, so
+quoted fields, escapes and line endings can be split across chunks. The states
+are listed in `sv_internal.h`. At the end of each row it passes the fields to
+the header or data callback; the first row is the header unless
+`SV_OPTION_SAVE_HEADER` is turned off. The writer in `write.c` keeps no state
+between rows.
 
-Developer: Fuzzing
-------------------
+## Ideas
 
-This section is for developers.
+- Reading: detect a byte order mark and support UTF-16; accept `;` and the ASCII
+  separator characters 28-31; warn when a row and the header have different
+  numbers of fields; skip or select columns; skip rows where all fields are
+  empty; skip lines matching a pattern; report original row numbers; set headers
+  from the caller; convert the case of fields.
+- Writing: optionally write `NULL` as an empty field; make the flush after each
+  row optional.
+- Options: allow the comment prefix to be cleared; return an error when the
+  quote character is the same as the separator, which is currently ignored.
+- Development: enable compiler warnings by default; run the static analyzer and
+  a short fuzzing job in CI; use OSS-Fuzz.
 
-Requirements
-- Clang with libFuzzer and sanitizers (ASan/UBSan). On macOS, use Homebrew LLVM clang; on Linux, install an LLVM toolchain (not a stripped distro clang).
+## References
 
-Make targets
-- Build fuzzers and rebuild the library with sanitizers:
-  - `make -f GNUMakefile fuzz`
-- Run with defaults (60s, dict and seed corpora):
-  - `make -f GNUMakefile fuzz-parse-run`
-  - `make -f GNUMakefile fuzz-write-run`
-- Clean fuzz artifacts:
-  - `make -f GNUMakefile fuzz-clean`
+- [RFC 4180][rfc4180]: Common Format and MIME Type for CSV Files. An update,
+  [rfc4180-bis][rfc4180bis], expired as a draft in 2025.
+- [IANA registration of text/tab-separated-values][iana-tsv]
+- W3C [Model for Tabular Data and Metadata on the Web][w3c-model] and [Metadata
+  Vocabulary for Tabular Data][w3c-metadata]
+- Frictionless Data [CSV Dialect][csv-dialect] and [Tabular Data
+  Package][data-package]
+- [csv-spectrum](https://github.com/maxogden/csv-spectrum) test files
 
-Useful variables (override on the command line)
-- `CLANG=/path/to/clang` (e.g., `$(brew --prefix llvm)/bin/clang`)
-- `FUZZ_TIME=300` `FUZZ_TIMEOUT=15`
-- `FUZZ_DICT=dicts/csv.dict`
-- `PARSE_CORPUS=corpus/parse` `WRITE_CORPUS=corpus/write`
+Dave Beckett <https://www.dajobe.org/>
 
-Examples
-```sh
-# Use Homebrew clang on macOS
-CLANG=$(brew --prefix llvm)/bin/clang make -f GNUMakefile fuzz-parse-run
-
-# Longer run and custom corpus
-FUZZ_TIME=600 PARSE_CORPUS=corpus/parse CLANG=$(which clang) \
-  make -f GNUMakefile fuzz-parse-run
-```
-
-Flags you might try
-- `-use_value_profile=1` (better coverage on comparisons)
-- `-jobs=N -workers=N` (parallel fuzzing)
-- `-rss_limit_mb=4096` (limit memory)
-- `-print_final_stats=1` (end-of-run stats)
-
-Seeds and dictionary
-- Seeds: see `corpus/parse` and `corpus/write` for initial cases.
-- Dictionary: `dicts/csv.dict` contains common CSV/TSV tokens.
-- See [NOTES.md](file:///Users/dajobe/dev/redland/libsv/NOTES.md) for current fuzzing status and remaining TODOs.
-
-Dave Beckett
- <https://www.dajobe.org/>
+[rfc4180]: https://www.rfc-editor.org/rfc/rfc4180
+[rfc4180bis]: https://datatracker.ietf.org/doc/draft-shafranovich-rfc4180-bis/
+[iana-tsv]: https://www.iana.org/assignments/media-types/text/tab-separated-values
+[w3c-model]: https://www.w3.org/TR/tabular-data-model/
+[w3c-metadata]: https://www.w3.org/TR/tabular-metadata/
+[csv-dialect]: https://specs.frictionlessdata.io/csv-dialect/
+[data-package]: https://specs.frictionlessdata.io/tabular-data-package/
+[issue7]: https://github.com/dajobe/libsv/issues/7
+[issue8]: https://github.com/dajobe/libsv/issues/8

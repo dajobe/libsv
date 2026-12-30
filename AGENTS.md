@@ -3,7 +3,8 @@
 ## Build Commands
 
 - `make -f GNUMakefile` - Build library and executables
-- `make check` - Run all tests
+- `make -f GNUMakefile check` - Run all tests
+- `make -f GNUMakefile check-interop` - Compare with other CSV libraries (needs uv)
 - `./svtest` - Run single test executable
 - `make clean` - Clean build artifacts
 - `make analyze` - Run clang static analyzer (maintainer mode)

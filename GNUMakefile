@@ -29,7 +29,7 @@ zero.tsv \
 one.tsv \
 test1.tsv
 
-FILES=README.md \
+FILES=README.md TESTING.md interop_test.py \
 GNUMakefile \
 AUTHORS ChangeLog COPYING COPYING.LIB INSTALL LICENSE.txt LICENSE-2.0.txt \
 NOTICE NEWS README configure.ac Makefile.am \
@@ -90,6 +90,11 @@ check: $(TESTS)
 	  fi; \
 	done; \
 	exit $$rc
+
+# Compare with other CSV libraries; needs uv
+.PHONY: check-interop
+check-interop:
+	uv run interop_test.py
 
 # ------------------------------
 # Fuzzing (Clang + libFuzzer)

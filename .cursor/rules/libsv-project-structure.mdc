@@ -27,8 +27,8 @@ alwaysApply: true
 
 - [GNUMakefile](mdc:GNUMakefile) - Main build configuration with fuzzing targets
 - [Makefile.am](mdc:Makefile.am) - Automake configuration
-- [design.md](mdc:design.md) - Architecture and design decisions
-- [NOTES.md](mdc:NOTES.md) - Development notes and guidelines
+- [README.md](mdc:README.md) - Usage, standards, limitations, design and ideas
+- [TESTING.md](mdc:TESTING.md) - Unit tests, comparison tests and fuzzing
 
 ## Key Directories
 
