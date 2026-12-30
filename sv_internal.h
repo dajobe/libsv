@@ -109,6 +109,7 @@ struct sv_s {
   sv_status_t status;
 
   int bad_records;
+  int bad_row;
 
   char quote_char;
 

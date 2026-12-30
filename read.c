@@ -243,6 +243,7 @@ sv_internal_parse_reset(sv* t)
 
   /* Set initial state */
   t->status = SV_STATUS_OK;
+  t->bad_row = 0;
 
   t->state = SV_STATE_START_PARSE;
 }
@@ -534,6 +535,16 @@ sv_parse_generate_row(sv *t)
     return status;
   }
 
+  if(t->bad_row) {
+    t->bad_records++;
+    if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
+#if defined(SV_DEBUG) && SV_DEBUG > 1
+      fprintf(stderr, "Error in line %d: malformed quoting\n", t->line);
+#endif
+      return SV_STATUS_FAILED;
+    }
+  }
+
 #if defined(SV_DEBUG) && SV_DEBUG > 2
   fprintf(stderr, "Generating row %d\n", t->line);
 #endif
@@ -633,6 +644,7 @@ sv_parse_prepare_for_new_row(sv *t)
 {
   sv_free_fields(t);
   sv_reset_line_buffer(t);
+  t->bad_row = 0;
 }
 
 
@@ -693,6 +705,7 @@ sv_internal_parse_process_char(sv *t, char c)
       t->line = 1;
       t->skip_rows_remaining = t->skip_rows;
       t->bad_records = 0;
+      t->bad_row = 0;
 
       t->state = SV_STATE_START_FILE;
       /* FALLTHROUGH */
@@ -795,15 +808,10 @@ sv_internal_parse_process_char(sv *t, char c)
           return status;
 
         t->state = SV_STATE_START_CELL;
-      } else if(t->quote_char && c == t->quote_char &&
-                (t->flags & SV_FLAGS_BAD_DATA_ERROR)) {
-        t->bad_records++;
-#if defined(SV_DEBUG) && SV_DEBUG > 1
-        fprintf(stderr, "Error in line %d: quote seen in unquoted cell\n",
-                t->line);
-#endif
-        return SV_STATUS_FAILED;
       } else {
+        if(t->quote_char && c == t->quote_char)
+          t->bad_row = 1;
+
         status = sv_parse_cell_add_char(t, c);
         if(status)
           return status;
@@ -818,10 +826,8 @@ sv_internal_parse_process_char(sv *t, char c)
       } else if(t->quote_char && c == t->quote_char) {
         if(t->flags & SV_FLAGS_DOUBLE_QUOTE)
           t->state = SV_STATE_QUOTE_IN_QUOTED_CELL;
-        else if(t->flags & SV_FLAGS_BAD_DATA_ERROR)
-          t->state = SV_STATE_AFTER_QUOTED_CELL;
         else
-          t->state = SV_STATE_IN_CELL;
+          t->state = SV_STATE_AFTER_QUOTED_CELL;
       } else {
         status = sv_parse_cell_add_char(t, c);
         if(status)
@@ -866,22 +872,20 @@ sv_internal_parse_process_char(sv *t, char c)
         t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
         if(status)
           return status;
-      } else if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
-        if((c == ' ' || c == '\t') &&
-           (t->flags & SV_FLAGS_STRIP_WHITESPACE)) {
-          /* Trailing whitespace is allowed around quoted fields when
-           * stripping whitespace, but a subsequent quote is not doubled.
-           */
-          t->state = SV_STATE_AFTER_QUOTED_CELL;
-        } else {
-          t->bad_records++;
-#if defined(SV_DEBUG) && SV_DEBUG > 1
-          fprintf(stderr, "Error in line %d: character after closing quote\n",
-                  t->line);
-#endif
-          return SV_STATUS_FAILED;
-        }
+      } else if((c == ' ' || c == '\t') &&
+                (t->flags & SV_FLAGS_STRIP_WHITESPACE)) {
+        /* Trailing whitespace is allowed around quoted fields when
+         * stripping whitespace, but a subsequent quote is not doubled.
+         * Keep the character in the buffer so non-strict parsing matches
+         * if text follows.
+         */
+        status = sv_parse_cell_add_char(t, c);
+        if(status)
+          return status;
+
+        t->state = SV_STATE_AFTER_QUOTED_CELL;
       } else {
+        t->bad_row = 1;
         status = sv_parse_cell_add_char(t, c);
         if(status)
           return status;
@@ -910,22 +914,18 @@ sv_internal_parse_process_char(sv *t, char c)
           return status;
       } else if((c == ' ' || c == '\t') &&
                 c != t->quote_char &&
+                c != t->escape_char &&
                 (t->flags & SV_FLAGS_STRIP_WHITESPACE)) {
-        /* ignore whitespace after closing quote when stripping whitespace */
-        ;
-      } else if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
-        t->bad_records++;
-#if defined(SV_DEBUG) && SV_DEBUG > 1
-        fprintf(stderr, "Error in line %d: character after closing quote\n",
-                t->line);
-#endif
-        return SV_STATUS_FAILED;
-      } else {
+        /* Keep whitespace in the buffer so non-strict parsing matches
+         * if text follows; sv_parse_save_cell() strips trailing whitespace.
+         */
         status = sv_parse_cell_add_char(t, c);
         if(status)
           return status;
-
+      } else {
+        t->bad_row = 1;
         t->state = SV_STATE_IN_CELL;
+        goto redo;
       }
       break;
 

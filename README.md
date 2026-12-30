@@ -96,18 +96,18 @@ There is no formal standard for CSV. libsv follows the format described in [RFC
 4180][rfc4180], which is informational, and by default differs from it as shown
 below. The [W3C tabular data model][w3c-model] uses the same quoting rules.
 
-| Topic                     | RFC 4180                     | libsv                                            |
-|:--------------------------|:-----------------------------|:-------------------------------------------------|
-| Quoting                   | `"` around field, `""` in it | Same                                             |
-| Line endings when reading | CRLF                         | CRLF, LF or CR                                   |
-| Line endings when writing | CRLF                         | LF                                               |
-| Line break at end of file | Optional                     | Same                                             |
-| Spaces around fields      | Part of the field            | Same, unless `SV_OPTION_STRIP_WHITESPACE` is set |
-| Fields per row            | Should be the same           | Not checked                                      |
-| Quote in unquoted field   | Not allowed                  | Accepted as text                                 |
-| Text after closing quote  | Not allowed                  | Accepted and added to the field                  |
-| `NA`, `NULL` and `\N`     | Ordinary text                | [Treated as null][issue8]                        |
-| Blank lines               | Not described                | Skipped                                          |
+| Topic                     | RFC 4180                     | libsv                                                                  |
+|:--------------------------|:-----------------------------|:-----------------------------------------------------------------------|
+| Quoting                   | `"` around field, `""` in it | Same                                                                   |
+| Line endings when reading | CRLF                         | CRLF, LF or CR                                                         |
+| Line endings when writing | CRLF                         | LF                                                                     |
+| Line break at end of file | Optional                     | Same                                                                   |
+| Spaces around fields      | Part of the field            | Same, unless `SV_OPTION_STRIP_WHITESPACE` is set                       |
+| Fields per row            | Should be the same           | Not checked                                                            |
+| Quote in unquoted field   | Not allowed                  | Accepted as text; error with `SV_OPTION_BAD_DATA_ERROR`                |
+| Text after closing quote  | Not allowed                  | Accepted and added to the field; error with `SV_OPTION_BAD_DATA_ERROR` |
+| `NA`, `NULL` and `\N`     | Ordinary text                | [Treated as null][issue8]                                              |
+| Blank lines               | Not described                | Skipped                                                                |
 
 TSV has a short definition in its [IANA media type registration][iana-tsv],
 which does not allow tabs in fields and has no quoting. libsv reads and writes

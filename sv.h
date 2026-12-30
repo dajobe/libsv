@@ -74,7 +74,11 @@ typedef sv_status_t (*sv_line_callback)(sv *t, void *user_data, const char* line
  * 
  * @SV_OPTION_NONE: internal
  * @SV_OPTION_SAVE_HEADER: save header boolean; type long
- * @SV_OPTION_BAD_DATA_ERROR: return #SV_STATUS_FAILED on malformed quoting (unescaped quote in unquoted field or text after closing quote); type long
+ * @SV_OPTION_BAD_DATA_ERROR: return #SV_STATUS_FAILED at end of a row with
+ *   malformed quoting (unescaped quote in an unquoted field, or non-separator
+ *   text after a closing quote); spaces and tabs after a closing quote are
+ *   allowed when #SV_OPTION_STRIP_WHITESPACE is set; skipped rows and comment
+ *   lines are not checked; type long
  * @SV_OPTION_QUOTED_FIELDS: fields are quoted boolean; type long
  * @SV_OPTION_STRIP_WHITESPACE: strip whitespace around fields boolean; type long
  * @SV_OPTION_QUOTE_CHAR: set field quote char; type int. NUL disables quoting (char)
