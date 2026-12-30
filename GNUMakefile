@@ -51,8 +51,7 @@ SVLIBOBJS=$(SVLIBSRCS:.c=.o)
 all: $(LIBS) $(EXES)
 
 # Library deps
-sv.c: sv.h
-$(SVLIBSRCS): sv_internal.h
+$(SVLIBOBJS): $(SVLIBHDRS)
 
 $(SVLIB): $(SVLIBOBJS)
 	$(AR) rv $@ $?
@@ -63,11 +62,8 @@ svtest: svtest.o $(SVLIB)
 sv2c: sv2c.o $(SVLIB)
 gen: gen.o $(SVLIB)
 
-# Source Deps
-sv2c.c: sv.h
-svtest.c: sv.h
-example.c: sv.h
-gen.c: sv.h
+# Header deps
+example.o svtest.o sv2c.o gen.o: sv.h
 
 dist: $(FILES)
 	rm -rf $(PV) && \
