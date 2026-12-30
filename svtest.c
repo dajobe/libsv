@@ -1615,6 +1615,8 @@ typedef struct
   size_t expected_len;
   /* parse the output and compare it to the fields */
   int read_back;
+  /* unset the quote char */
+  int no_quote_char;
 } svtest_write_case;
 
 #define SVTEST_BYTES(s) s, sizeof(s) - 1
@@ -1648,7 +1650,22 @@ static const svtest_write_case svtest_write_cases[] = {
   /* The parser ignores NULs in data so these cannot be read back */
   { "NUL in data", ',', 1, '\0',
     { "a\0b", "c\0,d" }, { 3, 4 }, 1, 2,
-    SV_STATUS_OK, SVTEST_BYTES("a\0b,\"c\0,d\"\n"), 0 }
+    SV_STATUS_OK, SVTEST_BYTES("a\0b,\"c\0,d\"\n"), 0 },
+  { "no quote char, plain fields", ',', 0, '\0',
+    { "a", "\"b\"" }, { 0 }, 0, 2,
+    SV_STATUS_OK, SVTEST_BYTES("a,\"b\"\n"), 1, 1 },
+  { "no quote char, escaped separator", ',', 0, '\\',
+    { "a,b", ",", "c\\d" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("a\\,b,\\,,c\\\\d\n"), 1, 1 },
+  { "no quote char, escaped line breaks", ',', 0, '\\',
+    { "a\nb", "c\r\n", "\n" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("a\\\nb,c\\\r\\\n,\\\n\n"), 1, 1 },
+  { "no quote char or escape, separator", ',', 0, '\0',
+    { "a,b" }, { 0 }, 0, 1,
+    SV_STATUS_FAILED, NULL, 0, 0, 1 },
+  { "no quote char or escape, line break", ',', 0, '\0',
+    { "a\nb" }, { 0 }, 0, 1,
+    SV_STATUS_FAILED, NULL, 0, 0, 1 }
 };
 
 #define SVTEST_WRITE_CASES_COUNT \
@@ -1716,6 +1733,8 @@ svtest_check_write_case(const svtest_write_case *wc)
     return 1;
   }
   sv_set_option(t, SV_OPTION_SAVE_HEADER, 0L);
+  if(wc->no_quote_char)
+    sv_set_option(t, SV_OPTION_QUOTE_CHAR, 0);
   sv_set_option(t, SV_OPTION_DOUBLE_QUOTE, (long)wc->double_quote);
   sv_set_option(t, SV_OPTION_ESCAPE_CHAR, (int)wc->escape_char);
 
