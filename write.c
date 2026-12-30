@@ -47,12 +47,18 @@ sv_write_field(sv* t, FILE* fh, const char* field, size_t width)
   const char *p;
   const char *end = field + width;
 
+  /* The quote and escape chars are NUL when unset; do not match those
+   * against NULs in the field.
+   */
   for(p = field; p < end ; p++) {
-    if(*p == t->field_sep || *p == t->quote_char || *p == t->escape_char ||
-       *p == '\r' || *p == '\n') {
+    if(t->quote_char && *p == t->quote_char) {
+      /* With no way to escape it, a quote char would end the field early */
+      if(!(t->flags & SV_FLAGS_DOUBLE_QUOTE) && !t->escape_char)
+        return SV_STATUS_FAILED;
       needs_quote = 1;
-      break;
-    }
+    } else if(*p == t->field_sep || *p == '\r' || *p == '\n' ||
+              (t->escape_char && *p == t->escape_char))
+      needs_quote = 1;
   }
 
   if(needs_quote) {
@@ -60,20 +66,18 @@ sv_write_field(sv* t, FILE* fh, const char* field, size_t width)
       return SV_STATUS_FAILED;
 
     for(p = field; p < end ; p++) {
-      if(*p == t->field_sep || *p == t->quote_char) {
-        /* Escape the field separator or quote char */
-        if(*p == t->quote_char && (t->flags & SV_FLAGS_DOUBLE_QUOTE)) {
-          if(fputc(*p, fh) == EOF)
-            return SV_STATUS_FAILED;
-        } else {
-          if(fputc(t->escape_char, fh) == EOF)
-            return SV_STATUS_FAILED;
-        }
-      } else if(*p == t->escape_char) {
-        /* Escape the escape char if defined */
+      if(t->quote_char && *p == t->quote_char) {
+        /* Escape the quote char by doubling it or with the escape char */
+        char c = (t->flags & SV_FLAGS_DOUBLE_QUOTE) ? t->quote_char
+                                                    : t->escape_char;
+        if(fputc(c, fh) == EOF)
+          return SV_STATUS_FAILED;
+      } else if(t->escape_char && *p == t->escape_char) {
+        /* Escape the escape char */
         if(fputc(t->escape_char, fh) == EOF)
           return SV_STATUS_FAILED;
       }
+      /* Field separators and newlines are protected by the quotes */
       if(fputc(*p, fh) == EOF)
         return SV_STATUS_FAILED;
     }
@@ -98,6 +102,13 @@ sv_write_field(sv* t, FILE* fh, const char* field, size_t width)
  * @count: number of fields
  *
  * Write a row of fields to a file handle with escaping
+ *
+ * A field containing the quote char cannot be written when
+ * #SV_OPTION_DOUBLE_QUOTE is off and #SV_OPTION_ESCAPE_CHAR is unset.
+ * That is an error, and any earlier fields in the row will already have
+ * been written.
+ *
+ * Return value: #SV_STATUS_OK on success
  */
 sv_status_t
 sv_write_fields(sv *t, FILE* fh, char** fields, size_t *widths, size_t count)
