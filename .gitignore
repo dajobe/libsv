@@ -15,3 +15,5 @@ libsv.la
 sv2c
 svtest
 artifacts/
+.claude/
+.cursor/
