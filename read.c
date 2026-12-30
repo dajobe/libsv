@@ -857,7 +857,7 @@ sv_internal_parse_process_char(sv *t, char c)
 
     case SV_STATE_AFTER_QUOTED_CELL:
       /* after a closing quote (no double-quote possible here) */
-      if(c == t->field_sep) {
+      if(c == t->field_sep && c != t->escape_char) {
         status = sv_parse_save_cell(t);
         if(status)
           return status;
