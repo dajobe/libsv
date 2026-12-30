@@ -65,6 +65,12 @@ typedef enum  {
 } sv_parse_state;
 
 
+typedef struct {
+  char* value;
+  size_t length;
+} sv_null_value_t;
+
+
 struct sv_s {
   /* field separator: '\t' or ',' */
   char field_sep;
@@ -129,15 +135,17 @@ struct sv_s {
   /* called with the comment */
   sv_line_callback comment_callback;
 
-  /* null value strings that represent missing data */
-  char** null_values;
-  unsigned int null_values_count;
-  size_t* null_values_lengths;
+  sv_null_value_t* null_values;
+  /* -1 uses the built-in markers, 0 disables them */
+  int null_values_count;
 
   size_t field_size_limit;
 };
 
 sv_status_t sv_internal_parse_chunk(sv *t, char *buffer, size_t len);
+
+/* option.c */
+void sv_internal_free_null_values(sv_null_value_t* values, int count);
 
 /* read.c */
 void sv_internal_parse_reset(sv* t);

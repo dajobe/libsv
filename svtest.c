@@ -317,6 +317,7 @@ static int svtest_run_skip_comment_interaction(void);
 static int svtest_run_skip_rows_gt_total(void);
 static int svtest_run_null_handling_default(void);
 static int svtest_run_null_handling_enhanced(void);
+static int svtest_run_null_values(void);
 static int svtest_run_field_size_limit(void);
 static int svtest_run_callback_errors(void);
 static int svtest_run_write_fields(void);
@@ -1315,6 +1316,84 @@ static int svtest_run_header_null_handling_enhanced(void) {
   return rc;
 }
 
+static int
+svtest_run_null_values(void)
+{
+  static char input[] = "NA,NULL,\\N,\"NA\",missing,\"missing\",other,,\"\"\n"
+                        "NA,NULL,\\N,\"NA\",missing,\"missing\",other,,\"\"\n";
+  static char* custom[] = { "unknown", "missing" };
+  static char* replacement[] = { "other" };
+  static const char* expected[18];
+  static const svtest_data_set test = { ',', 0, input, expected, 9, 1 };
+  static const struct {
+    const char* name;
+    char** values;
+    int count;
+    sv_status_t expected_status;
+    const char* fields[9];
+  } cases[] = {
+    { "defaults", NULL, 0, SV_STATUS_OK,
+      { NULL, NULL, NULL, NULL, "missing", "missing", "other", NULL, NULL } },
+    { "zero count", custom, 0, SV_STATUS_OK,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", "other", NULL, NULL } },
+    { "custom", custom, 2, SV_STATUS_OK,
+      { "NA", "NULL", "\\N", "NA", NULL, NULL, "other", NULL, NULL } },
+    { "replacement", replacement, 1, SV_STATUS_OK,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
+    { "negative count after reset", custom, -1, SV_STATUS_FAILED,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
+    { "missing array", NULL, 1, SV_STATUS_FAILED,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
+    { "empty", NULL, 0, SV_STATUS_OK,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", "other", NULL, NULL } }
+  };
+  long handling;
+  unsigned int i;
+  int rc = 0;
+
+  for(handling = 0; handling <= 1; handling++) {
+    svtest_context c;
+    sv *t = sv_new(&c, svtest_header_callback, svtest_fields_callback, ',');
+    if(!t)
+      return 1;
+    sv_set_option(t, SV_OPTION_NULL_HANDLING, handling);
+    sv_set_option(t, SV_OPTION_LINE_CALLBACK, svtest_line_callback);
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      unsigned int j;
+      sv_status_t status = SV_STATUS_OK;
+
+      memset(&c, 0, sizeof(c));
+      c.test_index = 143 + i;
+      c.expected = &test;
+      for(j = 0; j < 9; j++) {
+        const char* field = cases[i].fields[j];
+        expected[j] = field ? field : "";
+        expected[9 + j] = handling ? field : expected[j];
+      }
+
+      /* Reuse the parser to check replacement and retention across resets. */
+      if(i)
+        status = sv_set_option(t, SV_OPTION_NULL_VALUES, cases[i].values,
+                               cases[i].count);
+      if(status != cases[i].expected_status ||
+         sv_parse_chunk(t, input, sizeof(input) - 1) ||
+         sv_parse_chunk(t, NULL, 0) || c.header_errors || c.data_errors ||
+         c.columns_count != 9 || c.rows_count != 1) {
+        fprintf(stderr, "%s: Test Null Values '%s' (handling %ld) FAIL\n",
+                program, cases[i].name, handling);
+        rc = 1;
+      }
+      free(c.line);
+      sv_reset(t);
+    }
+    sv_free(t);
+  }
+  if(!rc)
+    fprintf(stderr, "%s: Test Null Values OK\n", program);
+  return rc;
+}
+
 static int svtest_run_field_size_limit(void) {
   sv *t = NULL;
   int rc = 0;
@@ -1900,6 +1979,9 @@ main(int argc, char *argv[])
       rc++;
     }
     if (svtest_run_header_null_handling_enhanced() != 0) {
+      rc++;
+    }
+    if (svtest_run_null_values() != 0) {
       rc++;
     }
     if (svtest_run_field_size_limit() != 0) {

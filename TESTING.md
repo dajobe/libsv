@@ -30,8 +30,10 @@ C compiler and [uv](https://docs.astral.sh/uv/), which installs the Python
 packages in a temporary environment. It is separate from `make check` because of
 those requirements.
 
-The script generates random tables full of separators, quotes, line breaks,
-backslashes and non-ASCII text, then checks that:
+The script sets `SV_OPTION_NULL_VALUES` to an empty list so that `NA`, `NULL`
+and `\N` are read as text. It generates random tables with those values,
+separators, quotes, line breaks, backslashes and non-ASCII text, then checks
+that:
 
 - CSV and TSV written by libsv are read back unchanged by Python, pandas, polars
   and libsv.
@@ -60,8 +62,6 @@ gave no differences, and the other 11 csv-spectrum files matched.
 
 ### What it does not cover
 
-- Fields containing `NA`, `NULL` or `\N`, which libsv replaces ([issue
-  8](https://github.com/dajobe/libsv/issues/8)).
 - NUL bytes, which the parser ignores.
 - Tables with one column, where an empty value is written as a blank line and is
   lost when read back.

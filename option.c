@@ -33,6 +33,54 @@
 #include "sv_internal.h"
 
 
+void
+sv_internal_free_null_values(sv_null_value_t* values, int count)
+{
+  int i;
+
+  for(i = 0; i < count; i++)
+    free(values[i].value);
+  free(values);
+}
+
+
+static sv_status_t
+sv_set_null_values(sv* t, char** strings, int count)
+{
+  sv_null_value_t* values = NULL;
+  int i;
+
+  if(count < 0 || (count && !strings))
+    return SV_STATUS_FAILED;
+
+  /* Keep the current markers until the whole replacement is copied. */
+  if(count) {
+    values = (sv_null_value_t*)calloc(count, sizeof(*values));
+    if(!values)
+      return SV_STATUS_NO_MEMORY;
+
+    for(i = 0; i < count; i++) {
+      size_t len;
+      if(!strings[i])
+        continue;
+      len = strlen(strings[i]);
+      values[i].value = (char*)malloc(len + 1);
+      if(!values[i].value) {
+        sv_internal_free_null_values(values, i);
+        return SV_STATUS_NO_MEMORY;
+      }
+      memcpy(values[i].value, strings[i], len + 1);
+      values[i].length = len;
+    }
+  }
+
+  sv_internal_free_null_values(t->null_values, t->null_values_count);
+  t->null_values = values;
+  t->null_values_count = count;
+  return SV_STATUS_OK;
+}
+
+
 static sv_status_t
 sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 {
@@ -125,66 +173,9 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 
     case SV_OPTION_NULL_VALUES:
       if(1) {
-        char** null_vals = (char**)va_arg(arg, char**);
+        char** values = va_arg(arg, char**);
         int count = va_arg(arg, int);
-        
-        /* Free existing null values if any */
-        if(t->null_values) {
-          unsigned int i;
-          for(i = 0; i < t->null_values_count; i++) {
-            if(t->null_values[i])
-              free(t->null_values[i]);
-          }
-          free(t->null_values);
-          free(t->null_values_lengths);
-          t->null_values = NULL;
-          t->null_values_count = 0;
-          t->null_values_lengths = NULL;
-        }
-        
-        if(null_vals && count > 0) {
-          unsigned int i;
-          t->null_values = (char**)malloc(sizeof(char*) * count);
-          t->null_values_lengths = (size_t*)malloc(sizeof(size_t) * count);
-          
-          if(!t->null_values || !t->null_values_lengths) {
-            if(t->null_values)
-              free(t->null_values);
-            if(t->null_values_lengths)
-              free(t->null_values_lengths);
-            t->null_values = NULL;
-            t->null_values_lengths = NULL;
-            status = SV_STATUS_NO_MEMORY;
-            break;
-          }
-          
-          for(i = 0; i < (unsigned int)count; i++) {
-            if(null_vals[i]) {
-              size_t len = strlen(null_vals[i]);
-              t->null_values[i] = (char*)malloc(len + 1);
-              if(!t->null_values[i]) {
-                /* Cleanup on failure */
-                unsigned int j;
-                for(j = 0; j < i; j++) {
-                  if(t->null_values[j])
-                    free(t->null_values[j]);
-                }
-                free(t->null_values);
-                free(t->null_values_lengths);
-                t->null_values = NULL;
-                t->null_values_lengths = NULL;
-                status = SV_STATUS_NO_MEMORY;
-                break;
-              }
-              memcpy(t->null_values[i], null_vals[i], len + 1);
-              t->null_values_lengths[i] = len;
-            } else {
-              t->null_values[i] = NULL;
-              t->null_values_lengths[i] = 0;
-            }
-          }
-          t->null_values_count = count;
-        }
+        status = sv_set_null_values(t, values, count);
       }
       break;
 
