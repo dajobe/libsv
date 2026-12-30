@@ -81,65 +81,27 @@ sv_free_headers(sv *t)
   t->headers_count = 0;
 }
 
-static void
-sv_free_null_values(sv *t)
-{
-  if(t->null_values) {
-    unsigned int i;
-    for(i = 0; i < t->null_values_count; i++) {
-      if(t->null_values[i])
-        free(t->null_values[i]);
-    }
-    free(t->null_values);
-    t->null_values = NULL;
-  }
-  
-  if(t->null_values_lengths) {
-    free(t->null_values_lengths);
-    t->null_values_lengths = NULL;
-  }
-  
-  t->null_values_count = 0;
-}
-
-/* Check if a field matches any configured null values */
 static int
 sv_is_null_value(sv *t, const char* field, size_t field_len)
 {
-  /* Safety check */
-  if(!field || !t)
-    return 0;
-    
-  /* Check configured null values first */
-  if(t->null_values && t->null_values_count > 0) {
-    unsigned int i;
-    for(i = 0; i < t->null_values_count; i++) {
-      if(t->null_values[i] && t->null_values_lengths[i] == field_len) {
-        if(memcmp(t->null_values[i], field, field_len) == 0)
-          return 1;
-      }
-    }
-  }
-  
-  /* Default null detection for common representations */
-  if(field_len == 0) {
-    /* Empty field is always null */
+  int i;
+
+  if(!field_len)
     return 1;
+
+  if(t->null_values_count < 0)
+    return (field_len == 2 && (!memcmp(field, "NA", 2) ||
+                               !memcmp(field, "\\N", 2))) ||
+           (field_len == 4 && !memcmp(field, "NULL", 4));
+
+  for(i = 0; i < t->null_values_count; i++) {
+    const sv_null_value_t* marker = &t->null_values[i];
+    if(marker->length == field_len && !memcmp(marker->value, field, field_len))
+      return 1;
   }
-  
-  /* Check for common null markers */
-  if(field_len == 2 && memcmp(field, "NA", 2) == 0) {
-    return 1;
-  }
-  if(field_len == 4 && memcmp(field, "NULL", 4) == 0) {
-    return 1;
-  }
-  if(field_len == 2 && memcmp(field, "\\N", 2) == 0) {
-    return 1;
-  }
-  
   return 0;
 }
+
 
 /* Create or expand fields,widths,headers arrays to at least size nfields
  */
@@ -230,7 +192,6 @@ sv_internal_parse_reset(sv* t)
 {
   sv_free_fields(t);
   sv_free_headers(t);
-  sv_free_null_values(t);
 
   if(t->fields_buffer) {
     free(t->fields_buffer);

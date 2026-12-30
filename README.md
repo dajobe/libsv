@@ -62,17 +62,26 @@ If a callback returns anything other than `SV_STATUS_OK`, parsing stops and
 
 ### Null values
 
-Empty fields and the values `NA`, `NULL` and `\N` are treated as null, whether
-or not they are quoted. By default a null value is returned as an empty string.
+Empty fields are always null. By default, `NA`, `NULL` and `\N` are also null.
+Quoting a field makes no difference. Null values are returned as empty strings
+unless you set `SV_OPTION_NULL_HANDLING` to get `NULL` pointers in data rows.
+Header names are always strings.
 
-Set `SV_OPTION_NULL_HANDLING` to get a `NULL` pointer instead in data rows.
-Header names are always strings. Use `SV_OPTION_NULL_VALUES` to add more null
-values:
+Setting `SV_OPTION_NULL_VALUES` replaces the default markers or the previous
+list. The list stays in effect across calls to `sv_reset()`. Earlier versions
+always included the defaults. To keep them, include them in your list along with
+any new markers.
 
 ```c
-const char* nulls[] = { "missing", "unknown" };
-sv_set_option(t, SV_OPTION_NULL_HANDLING, 1L);
-sv_set_option(t, SV_OPTION_NULL_VALUES, nulls, 2);
+char* nulls[] = { "NA", "NULL", "\\N", "missing", "unknown" };
+sv_set_option(t, SV_OPTION_NULL_VALUES, nulls, 5);
+```
+
+To read all nonempty fields as text, pass a count of zero. This used to restore
+the defaults.
+
+```c
+sv_set_option(t, SV_OPTION_NULL_VALUES, (char**)NULL, 0);
 ```
 
 When writing, a `NULL` field pointer ends the row. Pass an empty string to write
@@ -106,7 +115,7 @@ below. The [W3C tabular data model][w3c-model] uses the same quoting rules.
 | Fields per row            | Should be the same           | Not checked                                                            |
 | Quote in unquoted field   | Not allowed                  | Accepted as text; error with `SV_OPTION_BAD_DATA_ERROR`                |
 | Text after closing quote  | Not allowed                  | Accepted and added to the field; error with `SV_OPTION_BAD_DATA_ERROR` |
-| `NA`, `NULL` and `\N`     | Ordinary text                | [Treated as null][issue8]                                              |
+| `NA`, `NULL` and `\N`     | Ordinary text                | [Treated as null by default](#null-values)                             |
 | Blank lines               | Not described                | Skipped                                                                |
 
 TSV has a short definition in its [IANA media type registration][iana-tsv],
@@ -120,7 +129,6 @@ polars, and files written by Python have been read with libsv. See
 
 ### Known limitations
 
-- `NA`, `NULL` and `\N` cannot be read as text ([issue 8][issue8]).
 - An empty value in a table with one column is written as a blank line, which is
   skipped when read back.
 - `SV_OPTION_QUOTED_FIELDS` has no effect.
@@ -217,4 +225,3 @@ Dave Beckett <https://www.dajobe.org/>
 [w3c-metadata]: https://www.w3.org/TR/tabular-metadata/
 [csv-dialect]: https://specs.frictionlessdata.io/csv-dialect/
 [data-package]: https://specs.frictionlessdata.io/tabular-data-package/
-[issue8]: https://github.com/dajobe/libsv/issues/8
