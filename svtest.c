@@ -319,6 +319,7 @@ static int svtest_run_null_handling_default(void);
 static int svtest_run_null_handling_enhanced(void);
 static int svtest_run_field_size_limit(void);
 static int svtest_run_callback_errors(void);
+static int svtest_run_write_fields(void);
 
 
 static int
@@ -1595,6 +1596,222 @@ svtest_run_callback_errors(void)
 }
 
 
+#define SVTEST_WRITE_MAX_FIELDS 4
+
+typedef struct
+{
+  const char *name;
+  char sep;
+  int double_quote;
+  char escape_char;
+  /* fields to write; widths are only passed when use_widths is set */
+  const char *fields[SVTEST_WRITE_MAX_FIELDS];
+  size_t widths[SVTEST_WRITE_MAX_FIELDS];
+  int use_widths;
+  size_t count;
+  sv_status_t expected_status;
+  /* expected bytes; only checked when the write should succeed */
+  const char *expected;
+  size_t expected_len;
+  /* parse the output and compare it to the fields */
+  int read_back;
+  /* unset the quote char */
+  int no_quote_char;
+} svtest_write_case;
+
+#define SVTEST_BYTES(s) s, sizeof(s) - 1
+
+static const svtest_write_case svtest_write_cases[] = {
+  { "plain fields", ',', 1, '\0',
+    { "a", "", "c d" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("a,,c d\n"), 1 },
+  /* https://github.com/dajobe/libsv/issues/6 */
+  { "separator with defaults", ',', 1, '\0',
+    { "hello,world", "a\"b", "plain" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("\"hello,world\",\"a\"\"b\",plain\n"), 1 },
+  { "tab separator with defaults", '\t', 1, '\0',
+    { "a\tb", "c,d" }, { 0 }, 0, 2,
+    SV_STATUS_OK, SVTEST_BYTES("\"a\tb\"\tc,d\n"), 1 },
+  { "line breaks", ',', 1, '\0',
+    { "a\nb", "c\r\nd" }, { 0 }, 0, 2,
+    SV_STATUS_OK, SVTEST_BYTES("\"a\nb\",\"c\r\nd\"\n"), 1 },
+  { "escape char with double quote", ',', 1, '\\',
+    { "a,b", "c\\d", "e\"f" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("\"a,b\",\"c\\\\d\",\"e\"\"f\"\n"), 1 },
+  { "escape char without double quote", ',', 0, '\\',
+    { "a,b", "c\\d", "e\",f" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("\"a,b\",\"c\\\\d\",\"e\\\",f\"\n"), 1 },
+  { "separator without double quote or escape", ',', 0, '\0',
+    { "a,b", "c" }, { 0 }, 0, 2,
+    SV_STATUS_OK, SVTEST_BYTES("\"a,b\",c\n"), 1 },
+  { "quote without double quote or escape", ',', 0, '\0',
+    { "a\",b" }, { 0 }, 0, 1,
+    SV_STATUS_FAILED, NULL, 0, 0 },
+  /* The parser ignores NULs in data so these cannot be read back */
+  { "NUL in data", ',', 1, '\0',
+    { "a\0b", "c\0,d" }, { 3, 4 }, 1, 2,
+    SV_STATUS_OK, SVTEST_BYTES("a\0b,\"c\0,d\"\n"), 0 },
+  { "no quote char, plain fields", ',', 0, '\0',
+    { "a", "\"b\"" }, { 0 }, 0, 2,
+    SV_STATUS_OK, SVTEST_BYTES("a,\"b\"\n"), 1, 1 },
+  { "no quote char, escaped separator", ',', 0, '\\',
+    { "a,b", ",", "c\\d" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("a\\,b,\\,,c\\\\d\n"), 1, 1 },
+  { "no quote char, escaped line breaks", ',', 0, '\\',
+    { "a\nb", "c\r\n", "\n" }, { 0 }, 0, 3,
+    SV_STATUS_OK, SVTEST_BYTES("a\\\nb,c\\\r\\\n,\\\n\n"), 1, 1 },
+  { "no quote char or escape, separator", ',', 0, '\0',
+    { "a,b" }, { 0 }, 0, 1,
+    SV_STATUS_FAILED, NULL, 0, 0, 1 },
+  { "no quote char or escape, line break", ',', 0, '\0',
+    { "a\nb" }, { 0 }, 0, 1,
+    SV_STATUS_FAILED, NULL, 0, 0, 1 }
+};
+
+#define SVTEST_WRITE_CASES_COUNT \
+  (sizeof(svtest_write_cases) / sizeof(svtest_write_cases[0]))
+
+
+typedef struct
+{
+  const svtest_write_case *wc;
+  int rows;
+  int errors;
+} svtest_write_context;
+
+
+static sv_status_t
+svtest_write_read_cb(sv *t, void *user_data,
+                     char** fields, size_t *widths, size_t count)
+{
+  svtest_write_context *ctx = (svtest_write_context*)user_data;
+  const svtest_write_case *wc = ctx->wc;
+  size_t i;
+  (void)t;
+
+  ctx->rows++;
+  if(count != wc->count) {
+    fprintf(stderr, "%s: Test Write Fields '%s' FAIL - read back %d fields, expected %d\n",
+            program, wc->name, (int)count, (int)wc->count);
+    ctx->errors++;
+    return SV_STATUS_OK;
+  }
+
+  for(i = 0; i < count; i++) {
+    size_t len = strlen(wc->fields[i]);
+    if(!fields[i] || widths[i] != len || memcmp(fields[i], wc->fields[i], len)) {
+      fprintf(stderr, "%s: Test Write Fields '%s' FAIL - read back field %d as >>>%s<<<, expected >>>%s<<<\n",
+              program, wc->name, (int)i, fields[i] ? fields[i] : "(NULL)",
+              wc->fields[i]);
+      ctx->errors++;
+    }
+  }
+
+  return SV_STATUS_OK;
+}
+
+
+static int
+svtest_check_write_case(const svtest_write_case *wc)
+{
+  svtest_write_context ctx;
+  sv *t;
+  FILE *fh;
+  char buffer[256];
+  size_t len;
+  sv_status_t status;
+  int rc = 0;
+
+  ctx.wc = wc;
+  ctx.rows = 0;
+  ctx.errors = 0;
+
+  t = sv_new(&ctx, NULL, svtest_write_read_cb, wc->sep);
+  if(!t) {
+    fprintf(stderr, "%s: Test Write Fields '%s' FAIL - sv_new() failed\n",
+            program, wc->name);
+    return 1;
+  }
+  sv_set_option(t, SV_OPTION_SAVE_HEADER, 0L);
+  if(wc->no_quote_char)
+    sv_set_option(t, SV_OPTION_QUOTE_CHAR, 0);
+  sv_set_option(t, SV_OPTION_DOUBLE_QUOTE, (long)wc->double_quote);
+  sv_set_option(t, SV_OPTION_ESCAPE_CHAR, (int)wc->escape_char);
+
+  fh = tmpfile();
+  if(!fh) {
+    fprintf(stderr, "%s: Test Write Fields '%s' FAIL - tmpfile() failed\n",
+            program, wc->name);
+    sv_free(t);
+    return 1;
+  }
+
+  status = sv_write_fields(t, fh, (char**)wc->fields,
+                           wc->use_widths ? (size_t*)wc->widths : NULL,
+                           wc->count);
+  if(status != wc->expected_status) {
+    fprintf(stderr, "%s: Test Write Fields '%s' FAIL - returned %d, expected %d\n",
+            program, wc->name, (int)status, (int)wc->expected_status);
+    rc = 1;
+    goto tidy;
+  }
+  if(status != SV_STATUS_OK)
+    goto tidy;
+
+  rewind(fh);
+  len = fread(buffer, 1, sizeof(buffer), fh);
+  if(len != wc->expected_len || memcmp(buffer, wc->expected, len)) {
+    size_t i;
+    fprintf(stderr, "%s: Test Write Fields '%s' FAIL - wrote >>>",
+            program, wc->name);
+    for(i = 0; i < len; i++) {
+      unsigned char c = (unsigned char)buffer[i];
+      if(c < 0x20 || c > 0x7e)
+        fprintf(stderr, "\\x%02x", c);
+      else
+        fputc(c, stderr);
+    }
+    fprintf(stderr, "<<< (%d bytes, expected %d)\n",
+            (int)len, (int)wc->expected_len);
+    rc = 1;
+  }
+
+  if(wc->read_back) {
+    status = sv_parse_chunk(t, buffer, len);
+    if(status == SV_STATUS_OK)
+      status = sv_parse_chunk(t, NULL, 0);
+    if(status != SV_STATUS_OK || ctx.rows != 1 || ctx.errors) {
+      fprintf(stderr, "%s: Test Write Fields '%s' FAIL - read back status=%d rows=%d errors=%d\n",
+              program, wc->name, (int)status, ctx.rows, ctx.errors);
+      rc = 1;
+    }
+  }
+
+ tidy:
+  fclose(fh);
+  sv_free(t);
+  return rc;
+}
+
+
+static int
+svtest_run_write_fields(void)
+{
+  int rc = 0;
+  size_t i;
+
+  fprintf(stderr, "Running Test: Write Fields...\n");
+
+  for(i = 0; i < SVTEST_WRITE_CASES_COUNT; i++)
+    rc |= svtest_check_write_case(&svtest_write_cases[i]);
+
+  if(rc == 0)
+    fprintf(stderr, "%s: Test Write Fields OK\n", program);
+
+  return rc;
+}
+
+
 #define MAX_TEST_INDEX (N_TESTS-1)
 
 int
@@ -1689,6 +1906,9 @@ main(int argc, char *argv[])
       rc++;
     }
     if (svtest_run_callback_errors() != 0) {
+      rc++;
+    }
+    if (svtest_run_write_fields() != 0) {
       rc++;
     }
   }
