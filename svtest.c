@@ -320,6 +320,7 @@ static int svtest_run_null_handling_enhanced(void);
 static int svtest_run_field_size_limit(void);
 static int svtest_run_callback_errors(void);
 static int svtest_run_write_fields(void);
+static int svtest_run_bad_data_error(void);
 
 
 static int
@@ -1812,6 +1813,374 @@ svtest_run_write_fields(void)
 }
 
 
+#define SVTEST_STRICT_MAX_FIELDS 8
+
+typedef struct
+{
+  const char *name;
+  char sep;
+  int bad_data_error;
+  /* -1 leaves option at default; 0 or 1 sets SV_OPTION_DOUBLE_QUOTE */
+  int double_quote;
+  int strip_whitespace;
+  /* -1 leaves quote char at default '"'; 0 disables quoting; else char */
+  int quote_char;
+  char escape_char;
+  const char *comment_prefix;
+  const char *data;
+  sv_status_t expected_status;
+  /* Expected fields across header + data rows when expected_status == OK */
+  int expected_rows;
+  size_t expected_fields_count;
+  const char *expected_fields[SVTEST_STRICT_MAX_FIELDS];
+} svtest_strict_case;
+
+static const svtest_strict_case svtest_strict_cases[] = {
+  /* Valid trailing line breaks with BAD_DATA_ERROR on */
+  { "valid trailing CRLF", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\r\n1,2\r\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid trailing LF", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\n1,2\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid trailing CR", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\r1,2\r", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid no trailing line break", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\r\n1,2", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid blank lines at end LF", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\n1,2\n\n\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid blank lines at end CRLF", ',', 1, -1, 0, -1, '\0', NULL,
+    "a,b\r\n1,2\r\n\r\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid blank lines only", ',', 1, -1, 0, -1, '\0', NULL,
+    "\n\r\n\r", SV_STATUS_OK,
+    0, 0, { NULL } },
+  { "valid empty input", ',', 1, -1, 0, -1, '\0', NULL,
+    "", SV_STATUS_OK,
+    0, 0, { NULL } },
+  { "valid comment line at end LF", ',', 1, -1, 0, -1, '\0', "#",
+    "a,b\n1,2\n# trailing comment\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid comment line at end CRLF", ',', 1, -1, 0, -1, '\0', "#",
+    "a,b\r\n1,2\r\n# trailing comment\r\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid comment line at end no EOL", ',', 1, -1, 0, -1, '\0', "#",
+    "a,b\n1,2\n# trailing comment", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "2" } },
+  { "valid comment only", ',', 1, -1, 0, -1, '\0', "#",
+    "# only comment\n", SV_STATUS_OK,
+    0, 0, { NULL } },
+
+  /* Valid quoting and escaping with BAD_DATA_ERROR on */
+  { "valid doubled quotes", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"\"y\",\"\"\"\"\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "\"" } },
+  { "valid doubled quotes EOF", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"\"y\",\"z\"", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z" } },
+  { "valid empty quoted field double quote on", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"\",\"x\"\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "", "x" } },
+  { "valid empty quoted field double quote off", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\n\"\",\"x\"\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "", "x" } },
+  { "valid quoted fields double quote off EOF", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\",\"y\"", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y" } },
+  { "valid escaped quote in quoted field double quote on", ',', 1, 1, 0, -1, '\\', NULL,
+    "a,b\n\"x\\\"y\",\"z\\\\w\"\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z\\w" } },
+  { "valid escaped quote in quoted field double quote off", ',', 1, 0, 0, -1, '\\', NULL,
+    "a,b\n\"x\\\"y\",\"z\\\\w\"\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z\\w" } },
+  { "valid escaped quote in unquoted field", ',', 1, 1, 0, -1, '\\', NULL,
+    "a,b\nx\\\"y,\\\"z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "\"z" } },
+  { "valid custom quote char with double quote on", ',', 1, 1, 0, '\'', '\0', NULL,
+    "a,b\n'x''y',z\"w\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x'y", "z\"w" } },
+  { "valid custom quote char with double quote off", ',', 1, 0, 0, '\'', '\0', NULL,
+    "a,b\n'x',y\"z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y\"z" } },
+
+  /* Quoting disabled (quote char NUL): quotes are ordinary text */
+  { "valid quoting disabled", ',', 1, -1, 0, 0, '\0', NULL,
+    "a,b\n\"x\"y,x\"y\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "\"x\"y", "x\"y" } },
+  { "valid quoting disabled unclosed quote", ',', 1, -1, 0, 0, '\0', NULL,
+    "a,b\n\"unclosed,1\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "\"unclosed", "1" } },
+
+  /* Whitespace around quoted fields with STRIP_WHITESPACE on */
+  { "valid strip whitespace double quote on", ',', 1, 1, 1, -1, '\0', NULL,
+    "a,b\n \"x\" , \"y\" \n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y" } },
+  { "valid strip whitespace double quote off", ',', 1, 0, 1, -1, '\0', NULL,
+    "a,b\n \"x\" , \"y\" \r\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y" } },
+  { "valid strip whitespace tabs EOF", ',', 1, 1, 1, -1, '\0', NULL,
+    "a,b\n\t\"x\"\t,\t\"y\"\t", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y" } },
+  { "valid strip whitespace TSV", '\t', 1, 1, 1, -1, '\0', NULL,
+    "a\tb\n \"x\" \t \"y\" \n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x", "y" } },
+
+  /* Malformed: text after closing quote (double quote on) */
+  { "strict fail text after closing quote dq on", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok text after closing quote dq on", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "xy", "z" } },
+  { "strict fail text after empty quoted field dq on", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok text after empty quoted field dq on", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\n\"\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "y", "z" } },
+  { "strict fail space after closing quote no strip", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\" ,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok space after closing quote no strip", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\" ,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x ", "z" } },
+  { "strict fail text after closing quote EOF", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok text after closing quote EOF", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y", SV_STATUS_OK,
+    2, 3, { "a", "b", "xy" } },
+
+  /* Malformed: text after closing quote (double quote off) */
+  { "strict fail text after closing quote dq off", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok text after closing quote dq off", ',', 0, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "xy", "z" } },
+  { "strict fail doubled quote when dq off", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\"\"y\",z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok doubled quote when dq off", ',', 0, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\"\"y\",z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y\"", "z" } },
+  { "strict fail escape after closing quote dq off", ',', 1, 0, 0, -1, '\\', NULL,
+    "a,b\n\"x\"\\y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok escape after closing quote dq off", ',', 0, 0, 0, -1, '\\', NULL,
+    "a,b\n\"x\"\\y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "xy", "z" } },
+  { "strict fail space after closing quote dq off no strip", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\" ,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok space after closing quote dq off no strip", ',', 0, 0, 0, -1, '\0', NULL,
+    "a,b\n\"x\" ,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x ", "z" } },
+
+  /* Malformed: text or quote after whitespace following closing quote */
+  { "strict fail strip ws text after closing quote dq on", ',', 1, 1, 1, -1, '\0', NULL,
+    "a,b\n\"x\" y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok strip ws text after closing quote dq on", ',', 0, 1, 1, -1, '\0', NULL,
+    "a,b\n\"x\" y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x y", "z" } },
+  { "strict fail strip ws quote after closing quote dq on", ',', 1, 1, 1, -1, '\0', NULL,
+    "a,b\n\"x\" \"y\",z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok strip ws quote after closing quote dq on", ',', 0, 1, 1, -1, '\0', NULL,
+    "a,b\n\"x\" \"y\",z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x \"y\"", "z" } },
+  { "strict fail strip ws text after closing quote dq off", ',', 1, 0, 1, -1, '\0', NULL,
+    "a,b\n\"x\" y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok strip ws text after closing quote dq off", ',', 0, 0, 1, -1, '\0', NULL,
+    "a,b\n\"x\" y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x y", "z" } },
+
+  /* Malformed: unescaped quote inside unquoted field */
+  { "strict fail quote in unquoted field dq on", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok quote in unquoted field dq on", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z" } },
+  { "strict fail quote in unquoted field dq off", ',', 1, 0, 0, -1, '\0', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok quote in unquoted field dq off", ',', 0, 0, 0, -1, '\0', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z" } },
+  { "strict fail quote at end of unquoted field", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\nx\",z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok quote at end of unquoted field", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\nx\",z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"", "z" } },
+  { "strict fail leading space before quote no strip", ',', 1, 1, 0, -1, '\0', NULL,
+    "a,b\n \"x\",z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok leading space before quote no strip", ',', 0, 1, 0, -1, '\0', NULL,
+    "a,b\n \"x\",z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", " \"x\"", "z" } },
+  { "strict fail unescaped quote in header", ',', 1, 1, 0, -1, '\0', NULL,
+    "a\"b,c\n1,2\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok unescaped quote in header", ',', 0, 1, 0, -1, '\0', NULL,
+    "a\"b,c\n1,2\n", SV_STATUS_OK,
+    2, 4, { "a\"b", "c", "1", "2" } },
+  { "strict fail unescaped quote with escape char set", ',', 1, 1, 0, -1, '\\', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok unescaped quote with escape char set", ',', 0, 1, 0, -1, '\\', NULL,
+    "a,b\nx\"y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x\"y", "z" } },
+  { "strict fail custom quote in unquoted field", ',', 1, 0, 0, '\'', '\0', NULL,
+    "a,b\nx'y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok custom quote in unquoted field", ',', 0, 0, 0, '\'', '\0', NULL,
+    "a,b\nx'y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "x'y", "z" } },
+  { "strict fail custom quote text after closing quote", ',', 1, 0, 0, '\'', '\0', NULL,
+    "a,b\n'x'y,z\n", SV_STATUS_FAILED, 0, 0, { NULL } },
+  { "nonstrict ok custom quote text after closing quote", ',', 0, 0, 0, '\'', '\0', NULL,
+    "a,b\n'x'y,z\n", SV_STATUS_OK,
+    2, 4, { "a", "b", "xy", "z" } }
+};
+
+#define SVTEST_STRICT_CASES_COUNT \
+  (sizeof(svtest_strict_cases) / sizeof(svtest_strict_cases[0]))
+
+
+typedef struct
+{
+  const svtest_strict_case *sc;
+  int rows;
+  size_t fields_seen;
+  int errors;
+} svtest_strict_context;
+
+
+static sv_status_t
+svtest_strict_row_cb(sv *t, void *user_data,
+                     char** fields, size_t *widths, size_t count)
+{
+  svtest_strict_context *ctx = (svtest_strict_context*)user_data;
+  const svtest_strict_case *sc = ctx->sc;
+  size_t i;
+  (void)t;
+
+  ctx->rows++;
+  if(sc->expected_status != SV_STATUS_OK)
+    return SV_STATUS_OK;
+
+  for(i = 0; i < count; i++) {
+    size_t ix = ctx->fields_seen++;
+    if(ix >= sc->expected_fields_count) {
+      fprintf(stderr, "%s: Test Bad Data Error '%s' FAIL - extra field %d >>>%s<<<\n",
+              program, sc->name, (int)ix, fields[i] ? fields[i] : "(NULL)");
+      ctx->errors++;
+      continue;
+    }
+    if(!fields[i] || widths[i] != strlen(sc->expected_fields[ix]) ||
+       strcmp(fields[i], sc->expected_fields[ix])) {
+      fprintf(stderr, "%s: Test Bad Data Error '%s' FAIL - field %d got >>>%s<<<, expected >>>%s<<<\n",
+              program, sc->name, (int)ix, fields[i] ? fields[i] : "(NULL)",
+              sc->expected_fields[ix]);
+      ctx->errors++;
+    }
+  }
+
+  return SV_STATUS_OK;
+}
+
+
+static int
+svtest_check_strict_case(const svtest_strict_case *sc, int one_byte_chunks)
+{
+  svtest_strict_context ctx;
+  sv *t;
+  sv_status_t status = SV_STATUS_OK;
+  size_t len = strlen(sc->data);
+  const char *mode = one_byte_chunks ? "1-byte" : "whole";
+  int rc = 0;
+
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.sc = sc;
+
+  t = sv_new(&ctx, svtest_strict_row_cb, svtest_strict_row_cb, sc->sep);
+  if(!t) {
+    fprintf(stderr, "%s: Test Bad Data Error '%s' (%s) FAIL - sv_new() failed\n",
+            program, sc->name, mode);
+    return 1;
+  }
+
+  sv_set_option(t, SV_OPTION_BAD_DATA_ERROR, (long)sc->bad_data_error);
+  if(sc->quote_char >= 0)
+    sv_set_option(t, SV_OPTION_QUOTE_CHAR, sc->quote_char);
+  if(sc->double_quote >= 0)
+    sv_set_option(t, SV_OPTION_DOUBLE_QUOTE, (long)sc->double_quote);
+  if(sc->strip_whitespace)
+    sv_set_option(t, SV_OPTION_STRIP_WHITESPACE, 1L);
+  if(sc->escape_char)
+    sv_set_option(t, SV_OPTION_ESCAPE_CHAR, (int)sc->escape_char);
+  if(sc->comment_prefix)
+    sv_set_option(t, SV_OPTION_COMMENT_PREFIX, (char*)sc->comment_prefix);
+
+  if(one_byte_chunks && len > 0) {
+    size_t i;
+    for(i = 0; i < len && status == SV_STATUS_OK; i++)
+      status = sv_parse_chunk(t, (char*)(sc->data + i), 1);
+  } else if(len > 0) {
+    status = sv_parse_chunk(t, (char*)sc->data, len);
+  }
+
+  if(sc->expected_status == SV_STATUS_FAILED) {
+    if(status != SV_STATUS_FAILED) {
+      fprintf(stderr, "%s: Test Bad Data Error '%s' (%s) FAIL - data chunk returned %d, expected SV_STATUS_FAILED\n",
+              program, sc->name, mode, (int)status);
+      rc = 1;
+    } else {
+      /* Further calls after an error must not crash or leak */
+      (void)sv_parse_chunk(t, (char*)"more,data\n", 10);
+      (void)sv_parse_chunk(t, NULL, 0);
+      sv_reset(t);
+      status = sv_parse_chunk(t, (char*)"a,b\n1,2\n", 8);
+      if(status == SV_STATUS_OK)
+        status = sv_parse_chunk(t, NULL, 0);
+      if(status != SV_STATUS_OK) {
+        fprintf(stderr, "%s: Test Bad Data Error '%s' (%s) FAIL - parse after reset returned %d\n",
+                program, sc->name, mode, (int)status);
+        rc = 1;
+      }
+    }
+  } else {
+    if(status == SV_STATUS_OK)
+      status = sv_parse_chunk(t, NULL, 0);
+
+    if(status != sc->expected_status) {
+      fprintf(stderr, "%s: Test Bad Data Error '%s' (%s) FAIL - returned %d, expected %d\n",
+              program, sc->name, mode, (int)status, (int)sc->expected_status);
+      rc = 1;
+    } else if(ctx.rows != sc->expected_rows ||
+              ctx.fields_seen != sc->expected_fields_count ||
+              ctx.errors != 0) {
+      fprintf(stderr, "%s: Test Bad Data Error '%s' (%s) FAIL - rows=%d (expected %d) fields=%d (expected %d) errors=%d\n",
+              program, sc->name, mode, ctx.rows, sc->expected_rows,
+              (int)ctx.fields_seen, (int)sc->expected_fields_count, ctx.errors);
+      rc = 1;
+    }
+  }
+
+  sv_free(t);
+  return rc;
+}
+
+
+static int
+svtest_run_bad_data_error(void)
+{
+  int rc = 0;
+  size_t i;
+
+  fprintf(stderr, "Running Test: Bad Data Error...\n");
+
+  for(i = 0; i < SVTEST_STRICT_CASES_COUNT; i++) {
+    rc |= svtest_check_strict_case(&svtest_strict_cases[i], 0);
+    rc |= svtest_check_strict_case(&svtest_strict_cases[i], 1);
+  }
+
+  if(rc == 0)
+    fprintf(stderr, "%s: Test Bad Data Error OK\n", program);
+
+  return rc;
+}
+
+
 #define MAX_TEST_INDEX (N_TESTS-1)
 
 int
@@ -1909,6 +2278,9 @@ main(int argc, char *argv[])
       rc++;
     }
     if (svtest_run_write_fields() != 0) {
+      rc++;
+    }
+    if (svtest_run_bad_data_error() != 0) {
       rc++;
     }
   }

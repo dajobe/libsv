@@ -61,7 +61,9 @@ typedef enum  {
   SV_STATE_ESC_IN_QUOTED_CELL,
   /* Accepted quote in a quoted cell */
   SV_STATE_QUOTE_IN_QUOTED_CELL,
-  SV_STATE_LAST = SV_STATE_QUOTE_IN_QUOTED_CELL
+  /* After a closing quote; expecting separator, EOL or EOF */
+  SV_STATE_AFTER_QUOTED_CELL,
+  SV_STATE_LAST = SV_STATE_AFTER_QUOTED_CELL
 } sv_parse_state;
 
 

@@ -650,7 +650,8 @@ static const char* const sv_state_labels[SV_STATE_LAST + 1] = {
   "ESC_IN_CELL",
   "IN_QUOTED_CELL",
   "ESC_IN_QUOTED_CELL",
-  "QUOTE_IN_QUOTED_CELL"
+  "QUOTE_IN_QUOTED_CELL",
+  "AFTER_QUOTED_CELL"
 };
 
 const char*
@@ -794,6 +795,14 @@ sv_internal_parse_process_char(sv *t, char c)
           return status;
 
         t->state = SV_STATE_START_CELL;
+      } else if(t->quote_char && c == t->quote_char &&
+                (t->flags & SV_FLAGS_BAD_DATA_ERROR)) {
+        t->bad_records++;
+#if defined(SV_DEBUG) && SV_DEBUG > 1
+        fprintf(stderr, "Error in line %d: quote seen in unquoted cell\n",
+                t->line);
+#endif
+        return SV_STATUS_FAILED;
       } else {
         status = sv_parse_cell_add_char(t, c);
         if(status)
@@ -809,6 +818,8 @@ sv_internal_parse_process_char(sv *t, char c)
       } else if(t->quote_char && c == t->quote_char) {
         if(t->flags & SV_FLAGS_DOUBLE_QUOTE)
           t->state = SV_STATE_QUOTE_IN_QUOTED_CELL;
+        else if(t->flags & SV_FLAGS_BAD_DATA_ERROR)
+          t->state = SV_STATE_AFTER_QUOTED_CELL;
         else
           t->state = SV_STATE_IN_CELL;
       } else {
@@ -855,8 +866,61 @@ sv_internal_parse_process_char(sv *t, char c)
         t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
         if(status)
           return status;
+      } else if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
+        if((c == ' ' || c == '\t') &&
+           (t->flags & SV_FLAGS_STRIP_WHITESPACE)) {
+          /* Trailing whitespace is allowed around quoted fields when
+           * stripping whitespace, but a subsequent quote is not doubled.
+           */
+          t->state = SV_STATE_AFTER_QUOTED_CELL;
+        } else {
+          t->bad_records++;
+#if defined(SV_DEBUG) && SV_DEBUG > 1
+          fprintf(stderr, "Error in line %d: character after closing quote\n",
+                  t->line);
+#endif
+          return SV_STATUS_FAILED;
+        }
       } else {
-        /* FIXME: could check that <quote> is followed by <sep> */
+        status = sv_parse_cell_add_char(t, c);
+        if(status)
+          return status;
+
+        t->state = SV_STATE_IN_CELL;
+      }
+      break;
+
+    case SV_STATE_AFTER_QUOTED_CELL:
+      /* after a closing quote (no double-quote possible here) */
+      if(c == t->field_sep) {
+        status = sv_parse_save_cell(t);
+        if(status)
+          return status;
+
+        t->state = SV_STATE_START_CELL;
+      } else if(c == '\n' || c == '\r' || !c) {
+        status = sv_parse_save_cell(t);
+        if(status)
+          return status;
+
+        status = sv_parse_generate_row(t);
+        sv_parse_prepare_for_new_row(t);
+        t->state = (!c ? SV_STATE_START_ROW : SV_STATE_EOL);
+        if(status)
+          return status;
+      } else if((c == ' ' || c == '\t') &&
+                c != t->quote_char &&
+                (t->flags & SV_FLAGS_STRIP_WHITESPACE)) {
+        /* ignore whitespace after closing quote when stripping whitespace */
+        ;
+      } else if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
+        t->bad_records++;
+#if defined(SV_DEBUG) && SV_DEBUG > 1
+        fprintf(stderr, "Error in line %d: character after closing quote\n",
+                t->line);
+#endif
+        return SV_STATUS_FAILED;
+      } else {
         status = sv_parse_cell_add_char(t, c);
         if(status)
           return status;
@@ -872,14 +936,7 @@ sv_internal_parse_process_char(sv *t, char c)
         t->state = SV_STATE_START_ROW;
         goto redo;
       } else {
-        t->bad_records++;
-        if(t->flags & SV_FLAGS_BAD_DATA_ERROR) {
-#if defined(SV_DEBUG) && SV_DEBUG > 1
-          fprintf(stderr, "Error in line %d: newline seen in unquoted cell\n",
-                  t->line);
-#endif
-          return SV_STATUS_FAILED;
-        }
+        t->state = SV_STATE_START_ROW;
       }
       break;
 
