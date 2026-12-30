@@ -1933,6 +1933,28 @@ typedef struct
 } svtest_strict_case;
 
 static const svtest_strict_case svtest_strict_cases[] = {
+  /* Escape at end of input: https://github.com/dajobe/libsv/issues/10 */
+  { "unfinished escape", ',', 0, -1, 0, -1, '\\', NULL, 0,
+    "a,b\\", SV_STATUS_OK,
+    1, 2, { "a", "b\n" }, 0, NULL },
+  { "unfinished escape after a row", ',', 0, -1, 0, -1, '\\', NULL, 0,
+    "a,b\n1,\\", SV_STATUS_OK,
+    2, 4, { "a", "b", "1", "\n" }, 0, NULL },
+  { "unfinished escape strict", ',', 1, -1, 0, -1, '\\', NULL, 0,
+    "a,b\n1,2\\", SV_STATUS_FAILED,
+    1, 2, { "a", "b" }, 0, NULL },
+  { "unfinished escape in comment strict", ',', 1, -1, 0, -1, '\\', "#", 0,
+    "a,b\n#c\\", SV_STATUS_OK,
+    1, 2, { "a", "b" }, 1, "c\\" },
+  { "unfinished escape in skipped row strict", ',', 1, -1, 0, -1, '\\', NULL, 1,
+    "a,b\\", SV_STATUS_OK,
+    0, 0, { NULL }, 0, NULL },
+  { "escaped line break at end", ',', 0, -1, 0, -1, '\\', NULL, 0,
+    "a,b\\\n", SV_STATUS_OK,
+    1, 2, { "a", "b\n" }, 0, NULL },
+  { "escaped line break at end strict", ',', 1, -1, 0, -1, '\\', NULL, 0,
+    "a,b\\\n", SV_STATUS_OK,
+    1, 2, { "a", "b\n" }, 0, NULL },
   /* Valid trailing line breaks with BAD_DATA_ERROR on */
   { "valid trailing CRLF", ',', 1, -1, 0, -1, '\0', NULL, 0,
     "a,b\r\n1,2\r\n", SV_STATUS_OK,

@@ -732,9 +732,17 @@ sv_internal_parse_process_char(sv *t, char c)
         break;
       }
 
-      /* At end of input, add the missing EOL */
-      if(!c)
-        c = '\n';
+      if(!c) {
+        /* At end of input, add the missing EOL and finish the row */
+        status = sv_parse_cell_add_char(t, '\n');
+        if(status)
+          return status;
+
+        t->bad_row = 1;
+        t->state = SV_STATE_IN_CELL;
+        goto redo;
+      }
+
       status = sv_parse_cell_add_char(t, c);
       if(status)
         return status;
@@ -743,9 +751,6 @@ sv_internal_parse_process_char(sv *t, char c)
       break;
 
     case SV_STATE_ESC_EOL:
-      if(!c)
-        break;
-
       /* FALLTHROUGH */
 
     case SV_STATE_IN_CELL:
