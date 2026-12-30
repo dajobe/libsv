@@ -30,8 +30,10 @@ C compiler and [uv](https://docs.astral.sh/uv/), which installs the Python
 packages in a temporary environment. It is separate from `make check` because of
 those requirements.
 
-The script generates random tables full of separators, quotes, line breaks,
-backslashes and non-ASCII text, then checks that:
+The script sets `SV_OPTION_NULL_VALUES` to an empty list so that `NA`, `NULL`
+and `\N` are read as text. It generates random tables with those values,
+separators, quotes, line breaks, backslashes and non-ASCII text, then checks
+that:
 
 - CSV and TSV written by libsv are read back unchanged by Python, pandas, polars
   and libsv.
@@ -39,9 +41,10 @@ backslashes and non-ASCII text, then checks that:
   line endings, with minimal and full quoting, and when passed to libsv one byte
   at a time.
 - Files using a backslash escape character work in both directions with Python.
-- Random, often malformed, text gives the same rows as Python. The exception is
-  an unclosed quote at the end of the input: libsv returns an error, as Python
-  does only in its strict mode.
+- Random, often malformed, text gives the same rows as Python unless a quoted
+  field is still open at the end of the input. In that case libsv returns an
+  error. The script detects this by appending an extra row to Python's input and
+  checking whether the last field absorbs it.
 
 It can also read the [csv-spectrum](https://github.com/maxogden/csv-spectrum)
 test files from a local checkout:
@@ -55,13 +58,13 @@ phone number from its CSV file.
 
 ### Results
 
-On 2026-12-30, 5,000 tables with Python 3.14.8, pandas 3.1.2 and polars 2.2.0
-gave no differences, and the other 11 csv-spectrum files matched.
+On 2026-12-30, four runs with Python 3.14.8, pandas 3.1.2 and polars 2.2.0 gave
+no differences. Each run checked 5,000 tables, 5,000 random text inputs and the
+11 applicable csv-spectrum files. The seeds were 4180 (the default), 1, 42
+and 2026.
 
 ### What it does not cover
 
-- Fields containing `NA`, `NULL` or `\N`, which libsv replaces ([issue
-  8](https://github.com/dajobe/libsv/issues/8)).
 - NUL bytes, which the parser ignores.
 - Tables with one column, where an empty value is written as a blank line and is
   lost when read back.

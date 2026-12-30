@@ -34,6 +34,7 @@ SHIM = """
 void interop_set_options(sv *t, long double_quote, int escape_char);
 void interop_set_options(sv *t, long double_quote, int escape_char) {
   sv_set_option(t, SV_OPTION_SAVE_HEADER, 0L);
+  sv_set_option(t, SV_OPTION_NULL_VALUES, (char**)NULL, 0);
   sv_set_option(t, SV_OPTION_DOUBLE_QUOTE, double_quote);
   sv_set_option(t, SV_OPTION_ESCAPE_CHAR, escape_char);
 }
@@ -43,12 +44,8 @@ FIELDS_CALLBACK = C.CFUNCTYPE(
     C.c_int, C.c_void_p, C.c_void_p, C.POINTER(C.c_void_p),
     C.POINTER(C.c_size_t), C.c_size_t)
 
-# libsv replaces these with empty strings:
-# https://github.com/dajobe/libsv/issues/8
-NULL_MARKERS = {"NA", "NULL", "\\N"}
-
 PIECES = ["a", "b", "7", " ", ",", "\t", '"', "\n", "\r", "\r\n", "\\", "'",
-          "#", ";", "\u00e9", "\u65e5"]
+          "#", ";", "\u00e9", "\u65e5", "NA", "NULL", "\\N"]
 
 
 class Libsv:
@@ -121,11 +118,11 @@ class Libsv:
         return self.output.read_bytes()
 
 
-def python_read(data, sep=",", double_quote=True, escape=None, strict=False):
+def python_read(data, sep=",", double_quote=True, escape=None):
     # libsv skips blank lines; Python returns them as empty rows
     return [row for row in csv.reader(
         io.StringIO(data.decode(), newline=""), delimiter=sep,
-        doublequote=double_quote, escapechar=escape, strict=strict) if row]
+        doublequote=double_quote, escapechar=escape) if row]
 
 
 def python_write(rows, **kwargs):
@@ -212,20 +209,15 @@ def check_table(sv, results, rows):
 def check_random_text(sv, results, rng):
     """Compare handling of arbitrary text, which is often malformed"""
     data = "".join(rng.choices(PIECES, k=rng.randint(1, 12))).encode()
-    try:
-        python_read(data, strict=True)
-        unclosed = False
-    except csv.Error as e:
-        unclosed = "unexpected end of data" in str(e)
-
-    if unclosed:
+    # Strict mode can stop at an earlier error. In default mode an unclosed
+    # quote absorbs the extra line into the last field.
+    rows = python_read(data + b"\nEND\n")
+    if rows.pop() != ["END"]:
         results.check("Random text: unclosed quote is an error",
                       lambda: sv.parse(data)[0] != 0, True, data)
     else:
-        expected = [["" if field in NULL_MARKERS else field for field in row]
-                    for row in python_read(data)]
         results.check("Random text: libsv matches Python csv",
-                      lambda: sv.parse(data), (0, expected), data)
+                      lambda: sv.parse(data), (0, rows), data)
 
 
 def check_spectrum(sv, results, directory):
@@ -261,9 +253,7 @@ def main():
     with tempfile.TemporaryDirectory() as build_dir:
         sv = Libsv(Path(build_dir))
         for _ in range(args.tables):
-            rows = random_table(rng)
-            if not any(f in NULL_MARKERS for row in rows for f in row):
-                check_table(sv, results, rows)
+            check_table(sv, results, random_table(rng))
             check_random_text(sv, results, rng)
         if args.spectrum:
             check_spectrum(sv, results, args.spectrum)

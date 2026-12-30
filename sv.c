@@ -72,10 +72,7 @@ sv_new(void *user_data, sv_fields_callback header_callback,
   t->skip_rows = 0;
   t->comment_prefix = NULL;
 
-  /* Initialize null values to NULL (no custom null values configured) */
-  t->null_values = NULL;
-  t->null_values_count = 0;
-  t->null_values_lengths = NULL;
+  t->null_values_count = -1;
 
   t->field_size_limit = 128 * 1024; /* 128KB */
 
@@ -114,6 +111,7 @@ sv_free(sv *t)
 
   sv_internal_parse_reset(t);
   sv_internal_free_line_buffer(t);
+  sv_internal_free_null_values(t->null_values, t->null_values_count);
 
   if(t->comment_prefix)
     free(t->comment_prefix);
