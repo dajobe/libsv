@@ -100,3 +100,27 @@ make -f GNUMakefile fuzz-parse-run CLANG="$(brew --prefix llvm)/bin/clang" \
 ```
 
 Inputs that cause a failure are saved in `artifacts/`.
+
+### Fuzzers
+
+- `fuzz_sv_parse.c` parses the input in small chunks. The first bytes of the
+  input choose the separator, the options and which callbacks fail.
+- `fuzz_sv_write.c` writes a row of up to eight fields taken from the input,
+  some of them `NULL`, with the default options.
+
+### Dictionaries
+
+- `dicts/csv.dict` has the basic separators, quotes, line breaks and null
+  markers.
+- `dicts/csv.recommended.dict` has the same patterns plus others found by
+  fuzzing.
+
+libFuzzer prints a recommended dictionary at the end of some runs. After a long
+run, add the entries with high use counts to `csv.recommended.dict`:
+
+- Put each entry in double quotes, and write binary data in hex, such as
+  `"\x00"`, not octal.
+- Leave out entries that are already there or are nearly the same as another.
+- Put the entry in the group it belongs to, under its `#` comment: separators,
+  common field values, binary patterns, boundary and edge cases, or high-usage
+  patterns.
