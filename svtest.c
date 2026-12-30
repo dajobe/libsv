@@ -1321,13 +1321,15 @@ svtest_run_null_values(void)
 {
   static char input[] = "NA,NULL,\\N,\"NA\",missing,\"missing\",other,,\"\"\n"
                         "NA,NULL,\\N,\"NA\",missing,\"missing\",other,,\"\"\n";
-  static char* custom[] = { "unknown", "missing" };
-  static char* replacement[] = { "other" };
+  static const char* custom[] = { "unknown", "missing" };
+  static const char* replacement[] = { "other" };
+  static const char* null_entry[] = { NULL, "missing" };
+  static const char* empty_entry[] = { "", "other" };
   static const char* expected[18];
   static const svtest_data_set test = { ',', 0, input, expected, 9, 1 };
   static const struct {
     const char* name;
-    char** values;
+    const char** values;
     int count;
     sv_status_t expected_status;
     const char* fields[9];
@@ -1343,6 +1345,10 @@ svtest_run_null_values(void)
     { "negative count after reset", custom, -1, SV_STATUS_FAILED,
       { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
     { "missing array", NULL, 1, SV_STATUS_FAILED,
+      { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
+    { "NULL entry", null_entry, 2, SV_STATUS_OK,
+      { "NA", "NULL", "\\N", "NA", NULL, NULL, "other", NULL, NULL } },
+    { "empty string entry", empty_entry, 2, SV_STATUS_OK,
       { "NA", "NULL", "\\N", "NA", "missing", "missing", NULL, NULL, NULL } },
     { "empty", NULL, 0, SV_STATUS_OK,
       { "NA", "NULL", "\\N", "NA", "missing", "missing", "other", NULL, NULL } }
@@ -1361,31 +1367,39 @@ svtest_run_null_values(void)
 
     for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
       unsigned int j;
+      int pass;
       sv_status_t status = SV_STATUS_OK;
 
-      memset(&c, 0, sizeof(c));
-      c.test_index = 143 + i;
-      c.expected = &test;
       for(j = 0; j < 9; j++) {
         const char* field = cases[i].fields[j];
         expected[j] = field ? field : "";
         expected[9 + j] = handling ? field : expected[j];
       }
 
-      /* Reuse the parser to check replacement and retention across resets. */
       if(i)
-        status = sv_set_option(t, SV_OPTION_NULL_VALUES, cases[i].values,
+        status = sv_set_option(t, SV_OPTION_NULL_VALUES, (char**)cases[i].values,
                                cases[i].count);
-      if(status != cases[i].expected_status ||
-         sv_parse_chunk(t, input, sizeof(input) - 1) ||
-         sv_parse_chunk(t, NULL, 0) || c.header_errors || c.data_errors ||
-         c.columns_count != 9 || c.rows_count != 1) {
-        fprintf(stderr, "%s: Test Null Values '%s' (handling %ld) FAIL\n",
-                program, cases[i].name, handling);
+      if(status != cases[i].expected_status) {
+        fprintf(stderr, "%s: Test Null Values '%s' FAIL - option status %d\n",
+                program, cases[i].name, (int)status);
         rc = 1;
       }
-      free(c.line);
-      sv_reset(t);
+
+      /* Parse again after reset without reapplying the option. */
+      for(pass = 0; pass < 2; pass++) {
+        memset(&c, 0, sizeof(c));
+        c.test_index = 143 + i;
+        c.expected = &test;
+        if(sv_parse_chunk(t, input, sizeof(input) - 1) ||
+           sv_parse_chunk(t, NULL, 0) || c.header_errors || c.data_errors ||
+           c.columns_count != 9 || c.rows_count != 1) {
+          fprintf(stderr, "%s: Test Null Values '%s'%s (handling %ld) FAIL\n",
+                  program, cases[i].name, pass ? " after reset" : "", handling);
+          rc = 1;
+        }
+        free(c.line);
+        sv_reset(t);
+      }
     }
     sv_free(t);
   }

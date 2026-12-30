@@ -118,11 +118,11 @@ class Libsv:
         return self.output.read_bytes()
 
 
-def python_read(data, sep=",", double_quote=True, escape=None, strict=False):
+def python_read(data, sep=",", double_quote=True, escape=None):
     # libsv skips blank lines; Python returns them as empty rows
     return [row for row in csv.reader(
         io.StringIO(data.decode(), newline=""), delimiter=sep,
-        doublequote=double_quote, escapechar=escape, strict=strict) if row]
+        doublequote=double_quote, escapechar=escape) if row]
 
 
 def python_write(rows, **kwargs):
@@ -209,18 +209,15 @@ def check_table(sv, results, rows):
 def check_random_text(sv, results, rng):
     """Compare handling of arbitrary text, which is often malformed"""
     data = "".join(rng.choices(PIECES, k=rng.randint(1, 12))).encode()
-    try:
-        python_read(data, strict=True)
-        unclosed = False
-    except csv.Error as e:
-        unclosed = "unexpected end of data" in str(e)
-
-    if unclosed:
+    # Strict mode can stop at an earlier error. In default mode an unclosed
+    # quote absorbs the extra line into the last field.
+    rows = python_read(data + b"\nEND\n")
+    if rows.pop() != ["END"]:
         results.check("Random text: unclosed quote is an error",
                       lambda: sv.parse(data)[0] != 0, True, data)
     else:
         results.check("Random text: libsv matches Python csv",
-                      lambda: sv.parse(data), (0, python_read(data)), data)
+                      lambda: sv.parse(data), (0, rows), data)
 
 
 def check_spectrum(sv, results, directory):
