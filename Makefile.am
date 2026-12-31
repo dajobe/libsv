@@ -26,6 +26,30 @@ zero.tsv \
 one.tsv \
 test1.tsv
 
+# Standalone build, testing documentation and the files they use.
+# The corpus files are listed since fuzzing adds more to those directories.
+EXTRA_DIST += \
+GNUMakefile \
+TESTING.md \
+gen.c \
+interop_test.py \
+fuzz_sv_parse.c \
+fuzz_sv_write.c \
+dicts/csv.dict \
+dicts/csv.recommended.dict \
+corpus/parse/1_basic.csv \
+corpus/parse/2_quotes.csv \
+corpus/parse/3_newlines.csv \
+corpus/parse/4_crlf.csv \
+corpus/parse/5_nulls.csv \
+corpus/parse/6_comment.csv \
+corpus/parse/7_semicolon.csv \
+corpus/parse/8_tsv.tsv \
+corpus/write/basic.txt \
+corpus/write/escapes.txt \
+corpus/write/newlines.txt \
+corpus/write/with_quotes.txt
+
 
 TESTS=svtest$(EXEEXT)
 
