@@ -27,8 +27,7 @@
 #define SV_FLAGS_SAVE_HEADER    (1<<0)
 /* error out on bad data lines */
 #define SV_FLAGS_BAD_DATA_ERROR (1<<1)
-/* allow fields to be quoted */
-#define SV_FLAGS_QUOTED_FIELDS  (1<<2)
+/* (1<<2) is unused */
 /* strip (non-separator) whitespace around fields */
 #define SV_FLAGS_STRIP_WHITESPACE  (1<<3)
 /* double a quote to quote it (primarily for ") */

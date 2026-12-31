@@ -100,9 +100,7 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
       break;
 
     case SV_OPTION_QUOTED_FIELDS:
-      t->flags &= ~SV_FLAGS_QUOTED_FIELDS;
-      if(va_arg(arg, long))
-        t->flags |= SV_FLAGS_QUOTED_FIELDS;
+      /* Deprecated and ignored; accepted so existing callers still work */
       break;
 
     case SV_OPTION_STRIP_WHITESPACE:

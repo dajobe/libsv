@@ -80,7 +80,8 @@ typedef sv_status_t (*sv_line_callback)(sv *t, void *user_data, const char* line
  *   spaces and tabs after a closing quote are allowed when
  *   #SV_OPTION_STRIP_WHITESPACE is set; skipped rows and comment lines are
  *   not checked; type long
- * @SV_OPTION_QUOTED_FIELDS: fields are quoted boolean; type long
+ * @SV_OPTION_QUOTED_FIELDS: deprecated and ignored; set
+ *   #SV_OPTION_QUOTE_CHAR to NUL to disable quoting; type long
  * @SV_OPTION_STRIP_WHITESPACE: strip whitespace around fields boolean; type long
  * @SV_OPTION_QUOTE_CHAR: set field quote char; type int. NUL disables quoting (char)
  * @SV_OPTION_LINE_CALLBACK: Set line callback of type #sv_line_callback
