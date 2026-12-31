@@ -55,7 +55,7 @@ sv_set_null_values(sv* t, char** strings, int count)
 
   /* Keep the current markers until the whole replacement is copied. */
   if(count) {
-    values = (sv_null_value_t*)calloc(count, sizeof(*values));
+    values = (sv_null_value_t*)calloc((size_t)count, sizeof(*values));
     if(!values)
       return SV_STATUS_NO_MEMORY;
 
@@ -111,7 +111,7 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 
     case SV_OPTION_QUOTE_CHAR:
       if(1) {
-        int c = va_arg(arg, int);
+        char c = (char)va_arg(arg, int);
         if(c != t->field_sep)
           sv_internal_set_quote_char(t, c);
       }
@@ -119,7 +119,7 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 
     case SV_OPTION_LINE_CALLBACK:
       if(1) {
-        sv_line_callback cb = (sv_line_callback)va_arg(arg, void*);
+        sv_line_callback cb = va_arg(arg, sv_line_callback);
         t->line_callback = cb;
       }
       break;
@@ -132,7 +132,7 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 
     case SV_OPTION_ESCAPE_CHAR:
       if(1) {
-        int c = va_arg(arg, int);
+        char c = (char)va_arg(arg, int);
         t->escape_char = c;
       }
       break;
@@ -164,7 +164,7 @@ sv_set_option_vararg(sv* t, sv_option_t option, va_list arg)
 
     case SV_OPTION_COMMENT_CALLBACK:
       if(1) {
-        sv_line_callback cb = (sv_line_callback)va_arg(arg, void*);
+        sv_line_callback cb = va_arg(arg, sv_line_callback);
         t->comment_callback = cb;
       }
       break;

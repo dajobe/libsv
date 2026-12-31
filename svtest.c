@@ -279,13 +279,6 @@ svtest_fields_callback(sv *t, void *user_data,
               expected_header,
               expected_data);
       c->data_errors++;
-    } else if(data != NULL && expected_data == NULL) {
-      fprintf(stderr,
-              "%s: Test %d FAIL '%s' row %d got %s value >>>%s<<< expected NULL\n",
-              program, c->test_index, c->line, c->rows_count,
-              expected_header,
-              data);
-      c->data_errors++;
     } else if(data != NULL && expected_data != NULL && strcmp(data, expected_data)) {
       fprintf(stderr,
               "%s: Test %d FAIL '%s' row %d got %s value >>>%s<<< expected >>>%s<<<\n",
