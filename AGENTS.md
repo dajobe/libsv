@@ -4,7 +4,10 @@
 
 - `make -f GNUMakefile` - Build library and executables
 - `make -f GNUMakefile check` - Run all tests
-- `make -f GNUMakefile check-interop` - Compare with other CSV libraries (needs uv)
+- `make -f GNUMakefile check-cxx` - Check `sv.h` works from C++ (needs a C++
+  compiler)
+- `make -f GNUMakefile check-interop` - Compare with other CSV libraries (needs
+  uv)
 - `./svtest` - Run single test executable
 - `make clean` - Clean build artifacts
 - `make analyze` - Run clang static analyzer (maintainer mode)
@@ -15,7 +18,8 @@
 - Core library: `libsv.a` built from `sv.c`, `option.c`, `write.c`, `read.c`
 - Public API: `sv.h` with internal details in `sv_internal.h`
 - Examples: `example.c`, `sv2c.c`, `gen.c`
-- Test suite: `svtest.c` with test data files (test1.csv, test1.tsv, zero.tsv, one.tsv)
+- Test suite: `svtest.c` with test data files (test1.csv, test1.tsv, zero.tsv,
+  one.tsv)
 
 ## Code Style
 

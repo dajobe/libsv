@@ -20,7 +20,14 @@
  * 
  */
 
+#ifndef SV_H
+#define SV_H 1
+
 #include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /**
  * sv_status_t:
@@ -131,3 +138,9 @@ const char* sv_get_header(sv *t, unsigned int i, size_t *width_p);
 sv_status_t sv_parse_chunk(sv *t, char *buffer, size_t len);
 
 sv_status_t sv_write_fields(sv *t, FILE* fh, char** fields, size_t *widths, size_t count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

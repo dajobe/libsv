@@ -21,6 +21,7 @@ sv.c option.c write.c read.c \
 sv.h
 
 EXTRA_DIST = \
+cxxtest.cc \
 test1.csv \
 zero.tsv \
 one.tsv \

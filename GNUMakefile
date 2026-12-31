@@ -20,8 +20,9 @@ TESTSRCS=svtest.c
 SRCS=$(EXSRCS) $(SVLIBSRCS) $(TESTSRCS) $(SVLIBHDRS)
 EXES=$(EXAMPLES)
 TESTS=svtest
+CXXTESTS=cxxtest
 
-CLEANFILES=$(EXES) $(LIBS) $(TESTS) \
+CLEANFILES=$(EXES) $(LIBS) $(TESTS) $(CXXTESTS) \
 stamp-h1
 
 TEST_FILES=test1.csv \
@@ -34,7 +35,7 @@ GNUMakefile \
 AUTHORS ChangeLog COPYING COPYING.LIB INSTALL LICENSE.txt LICENSE-2.0.txt \
 NOTICE NEWS README configure.ac Makefile.am \
 $(TEST_FILES) \
-$(SRCS)
+$(SRCS) cxxtest.cc
 
 PACKAGE=libsv
 VERSION=1.0.0
@@ -86,6 +87,14 @@ check: $(TESTS)
 	  fi; \
 	done; \
 	exit $$rc
+
+# Check that the C library can be used from C++; needs a C++ compiler
+cxxtest: cxxtest.cc sv.h $(SVLIB)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SAN_FLAGS) -o $@ cxxtest.cc $(SVLIB)
+
+.PHONY: check-cxx
+check-cxx: $(CXXTESTS)
+	./cxxtest
 
 # Compare with other CSV libraries; needs uv
 .PHONY: check-interop

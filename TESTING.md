@@ -17,6 +17,16 @@ make -f GNUMakefile clean
 make -f GNUMakefile check SAN_FLAGS="-fsanitize=address,undefined"
 ```
 
+## Use from C++
+
+```shell
+make -f GNUMakefile check-cxx
+```
+
+This builds `cxxtest.cc` with a C++ compiler, links it with the C library and
+runs it. It checks that `sv.h` can be used from C++ and included more than once.
+It is separate from `make check` because it needs a C++ compiler.
+
 ## Comparison with other libraries
 
 ```shell
