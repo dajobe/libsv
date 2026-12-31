@@ -99,6 +99,9 @@ Setting `SV_OPTION_QUOTE_CHAR` to 0 disables quoting. Separators and line breaks
 in fields are then written with the escape character, or return
 `SV_STATUS_FAILED` if it is not set.
 
+A row with one empty field is written as `""`, because blank lines are skipped
+when reading. With quoting disabled this also returns `SV_STATUS_FAILED`.
+
 ## Standards
 
 There is no formal standard for CSV. libsv follows the format described in [RFC
@@ -129,8 +132,6 @@ polars, and files written by Python have been read with libsv. See
 
 ### Known limitations
 
-- An empty value in a table with one column is written as a blank line, which is
-  skipped when read back.
 - `SV_OPTION_QUOTED_FIELDS` has no effect.
 - Only `,` and tab are accepted as separators.
 - There is no character encoding support. Input is handled as bytes, so UTF-8

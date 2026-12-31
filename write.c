@@ -118,6 +118,10 @@ sv_write_field(sv* t, FILE* fh, const char* field, size_t width)
  * when both the quote and escape chars are unset.  These are errors, and
  * any earlier fields in the row will already have been written.
  *
+ * A row with one empty field is written as a quoted empty field, since a
+ * blank line is skipped when read.  It cannot be written when the quote
+ * char is unset, which is an error.
+ *
  * Return value: #SV_STATUS_OK on success
  */
 sv_status_t
@@ -140,7 +144,13 @@ sv_write_fields(sv *t, FILE* fh, char** fields, size_t *widths, size_t count)
     }
 
     width = widths ? widths[i] : strlen(field);
-    status = sv_write_field(t, fh, field, width);
+    if(!i && !width && (count == 1 || !fields[1])) {
+      /* The only field is empty: quote it so the line is not blank */
+      if(!t->quote_char ||
+         fputc(t->quote_char, fh) == EOF || fputc(t->quote_char, fh) == EOF)
+        status = SV_STATUS_FAILED;
+    } else
+      status = sv_write_field(t, fh, field, width);
     if(status != SV_STATUS_OK)
       break;
   }

@@ -66,8 +66,6 @@ and 2026.
 ### What it does not cover
 
 - NUL bytes, which the parser ignores.
-- Tables with one column, where an empty value is written as a blank line and is
-  lost when read back.
 
 ## Fuzzing
 

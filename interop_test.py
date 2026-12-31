@@ -132,8 +132,10 @@ def python_write(rows, **kwargs):
 
 
 def pandas_read(data, sep):
+    # By default pandas also skips lines containing only spaces and tabs
     return pd.read_csv(io.BytesIO(data), header=None, dtype=str, sep=sep,
-                       keep_default_na=False).values.tolist()
+                       keep_default_na=False,
+                       skip_blank_lines=False).values.tolist()
 
 
 def polars_read(data, sep):
@@ -169,7 +171,7 @@ class Results:
 
 
 def random_table(rng):
-    columns = rng.randint(2, 4)
+    columns = rng.randint(1, 4)
     return [["".join(rng.choices(PIECES, k=rng.randint(0, 5)))
              for _ in range(columns)] for _ in range(rng.randint(1, 4))]
 
